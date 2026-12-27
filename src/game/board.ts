@@ -1,0 +1,294 @@
+// The board as the player sees it: one level's tiles in their frame, turning,
+// lighting up in the order the spark reaches them, and the pulses that run along
+// the live wires.
+import * as THREE from 'three';
+import { isBulb, joins, opposite, SIDES, STEP_X, STEP_Y, type Flow, type Kind, type Layout, type Side } from './rules';
+import { BOARD_TOP, TILE_TOP, WIRE_Y, type Parts } from './parts';
+import type { Sparks } from './sparks';
+
+/** Seconds the spark takes to cross one tile. */
+const CROSSING = 0.055;
+const TURN_SPEED = 16;
+const PULSES = 5;
+const PULSE_SPEED = 6.5;
+
+interface Tile {
+  readonly kind: Kind;
+  readonly x: number;
+  readonly z: number;
+  readonly group: THREE.Group;
+  readonly wire: THREE.MeshStandardMaterial;
+  readonly glass: THREE.MeshStandardMaterial | null;
+  readonly halo: THREE.MeshBasicMaterial | null;
+  /** Quarter turns shown, which run on past 4 so a tile never spins the long way back. */
+  angle: number;
+  wanted: number;
+  live: boolean;
+  /** Seconds until the spark gets here. */
+  wait: number;
+  glow: number;
+  /** A refusal's wobble, or a bulb's swell as it lights, 1 falling to 0. */
+  shake: number;
+  swell: number;
+  drop: number;
+}
+
+interface Pulse {
+  readonly mesh: THREE.Mesh;
+  path: number[];
+  /** The side it runs out by on the last tile, or -1 to stop in the middle, at a bulb. */
+  last: Side | -1;
+  at: number;
+  rest: number;
+}
+
+export interface BoardEvents {
+  /** The spark reached a bulb: how many now burn. */
+  lit(burning: number): void;
+}
+
+export class BoardView {
+  readonly group = new THREE.Group();
+  readonly layout: Layout;
+  private readonly tiles: Array<Tile | null>;
+  private readonly made: Array<THREE.Material | THREE.BufferGeometry> = [];
+  private readonly pulses: Pulse[] = [];
+  private readonly sparks: Sparks;
+  private readonly events: BoardEvents;
+  private flow: Flow;
+  private age = 0;
+  private leaving = 0;
+
+  constructor(layout: Layout, turns: readonly number[], flow: Flow, parts: Parts, sparks: Sparks, events: BoardEvents) {
+    this.layout = layout;
+    this.sparks = sparks;
+    this.events = events;
+    this.flow = flow;
+    const { width, height } = layout;
+
+    const base = new THREE.Mesh(this.keep(new THREE.BoxGeometry(width + 0.12, BOARD_TOP, height + 0.12)), parts.board);
+    base.position.y = BOARD_TOP / 2;
+    const uv = base.geometry.attributes.uv;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, uv.getX(i) * width, uv.getY(i) * height);
+    this.add(base);
+    for (const side of [-1, 1]) {
+      const long = new THREE.Mesh(this.keep(new THREE.BoxGeometry(width + 0.44, 0.34, 0.16)), parts.rail);
+      long.position.set(0, 0.17, side * (height / 2 + 0.14));
+      const across = new THREE.Mesh(this.keep(new THREE.BoxGeometry(0.16, 0.34, height + 0.12)), parts.rail);
+      across.position.set(side * (width / 2 + 0.14), 0.17, 0);
+      this.add(long);
+      this.add(across);
+    }
+
+    this.tiles = layout.pieces.map((piece, cell) => {
+      if (!piece) return null;
+      const group = new THREE.Group();
+      const x = this.xOf(cell);
+      const z = this.zOf(cell);
+      const bulb = isBulb(piece.kind);
+      const wire = this.keep(parts.copper.clone());
+      const body = new THREE.Mesh(parts.tile, bulb ? parts.bolted : parts.loose);
+      body.castShadow = true;
+      body.receiveShadow = true;
+      const line = new THREE.Mesh(parts.wire[piece.kind], wire);
+      line.castShadow = true;
+      line.receiveShadow = true;
+      group.add(body, line);
+      let glass: THREE.MeshStandardMaterial | null = null;
+      let halo: THREE.MeshBasicMaterial | null = null;
+      if (bulb) {
+        const socket = new THREE.Mesh(parts.socket, parts.brass);
+        socket.castShadow = true;
+        glass = this.keep(parts.bulb.clone());
+        const globe = new THREE.Mesh(parts.glass, glass);
+        globe.castShadow = true;
+        globe.renderOrder = 2;
+        halo = this.keep(parts.haloLight.clone());
+        const light = new THREE.Mesh(parts.halo, halo);
+        light.position.y = TILE_TOP + 0.03;
+        light.renderOrder = 1;
+        group.add(socket, new THREE.Mesh(parts.filament, wire), globe, light);
+      }
+      group.position.set(x, 0, z);
+      group.rotation.y = -turns[cell] * Math.PI / 2;
+      this.group.add(group);
+      return { kind: piece.kind, x, z, group, wire, glass, halo, angle: turns[cell], wanted: turns[cell], live: false, wait: 0, glow: 0, shake: 0, swell: 0, drop: 0.25 + (x + z + (width + height) / 2) * 0.045 };
+    });
+
+    const bead = this.keep(new THREE.SphereGeometry(0.085, 12, 8));
+    const white = this.keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4, 2.2) }));
+    for (let i = 0; i < PULSES; i += 1) {
+      const mesh = new THREE.Mesh(bead, white);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.pulses.push({ mesh, path: [], last: -1, at: 0, rest: 0.4 + i * 0.35 });
+    }
+    this.show(turns, flow);
+  }
+
+  private keep<T extends THREE.Material | THREE.BufferGeometry>(thing: T): T {
+    this.made.push(thing);
+    return thing;
+  }
+
+  private add(mesh: THREE.Mesh): void {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
+  }
+
+  /** True once every tile has landed. */
+  get laid(): boolean {
+    return this.age > 0.6 + (this.layout.width + this.layout.height) * 0.045;
+  }
+
+  xOf(cell: number): number {
+    return (cell % this.layout.width) - (this.layout.width - 1) / 2;
+  }
+
+  zOf(cell: number): number {
+    return Math.floor(cell / this.layout.width) - (this.layout.height - 1) / 2;
+  }
+
+  /** Show how the tiles lie and where the spark runs now. */
+  show(turns: readonly number[], flow: Flow): void {
+    this.flow = flow;
+    // The spark is already standing in whatever stays lit, so only the newly reached tiles wait for it.
+    let first = Infinity;
+    this.tiles.forEach((tile, cell) => {
+      if (tile && flow.depth[cell] >= 0 && !tile.live) first = Math.min(first, flow.depth[cell]);
+    });
+    this.tiles.forEach((tile, cell) => {
+      if (!tile) return;
+      let quarter = (((turns[cell] - tile.wanted) % 4) + 4) % 4;
+      if (quarter === 3) quarter = -1;
+      tile.wanted += quarter;
+      const live = flow.depth[cell] >= 0;
+      if (live && !tile.live) tile.wait = 0.13 + (flow.depth[cell] - first) * CROSSING;
+      tile.live = live;
+    });
+    for (const pulse of this.pulses) {
+      pulse.path = [];
+      pulse.rest = 0.45 + Math.random() * 0.9;
+    }
+  }
+
+  /** The tile will not turn: a small wobble says so. */
+  refuse(cell: number): void {
+    const tile = this.tiles[cell];
+    if (tile) tile.shake = 1;
+  }
+
+  /** Lift the tiles away, before the next level. */
+  leave(): void {
+    if (this.leaving === 0) this.leaving = 0.001;
+  }
+
+  /** The bulbs that burn now and how brightly, for the lights on the bench. */
+  burning(): Array<{ x: number; z: number; glow: number }> {
+    const out: Array<{ x: number; z: number; glow: number }> = [];
+    for (const tile of this.tiles) if (tile && tile.halo && tile.glow > 0.01) out.push({ x: tile.x, z: tile.z, glow: tile.glow });
+    return out;
+  }
+
+  update(dt: number, time: number, calm: boolean): void {
+    this.age += dt;
+    if (this.leaving > 0) this.leaving += dt;
+    for (const tile of this.tiles) {
+      if (!tile) continue;
+      tile.angle += (tile.wanted - tile.angle) * (1 - Math.exp(-dt * TURN_SPEED));
+      const turning = Math.min(1, Math.abs(tile.wanted - tile.angle) * 2.2);
+      tile.shake = Math.max(0, tile.shake - dt * 4);
+      tile.swell = Math.max(0, tile.swell - dt * 2.2);
+      tile.group.rotation.y = -tile.angle * Math.PI / 2 + Math.sin(tile.shake * 18) * tile.shake * 0.09;
+
+      // In at the start of a level, a tile at a time from the near left; out again at the end.
+      const arrive = calm ? 1 : Math.min(1, Math.max(0, (this.age - tile.drop) / 0.35));
+      const settle = 1 - Math.pow(1 - arrive, 3);
+      const gone = this.leaving > 0 ? Math.min(1, Math.max(0, (this.leaving - tile.drop * 0.6 + 0.12) / 0.22)) : 0;
+      tile.group.position.y = (calm ? 0 : (1 - settle) * 1.6) + turning * 0.13 + (calm ? 0 : gone * 0.8);
+      tile.group.scale.setScalar(Math.max(0.001, (0.6 + settle * 0.4) * (arrive > 0 ? 1 : 0) * (1 - gone) * (1 - turning * 0.06)));
+
+      if (tile.live && tile.wait > 0) {
+        tile.wait -= dt;
+        if (tile.wait <= 0 && tile.halo) {
+          tile.swell = 1;
+          this.sparks.burst(tile.x, TILE_TOP + 0.4, tile.z, calm ? 6 : 22, 3.2, 0.6, 0.13);
+          this.events.lit(this.tiles.filter((other) => other && other.halo && other.live && other.wait <= 0).length);
+        }
+      }
+      const on = tile.live && tile.wait <= 0 ? 1 : 0;
+      tile.glow += (on - tile.glow) * (1 - Math.exp(-dt * (on ? 18 : 11)));
+      const flicker = 1 + Math.sin(time * 21 + tile.x * 3 + tile.z * 5) * (calm ? 0 : 0.06);
+      tile.wire.emissiveIntensity = tile.glow * 1.5 * flicker;
+      if (tile.glass && tile.halo) {
+        tile.glass.emissiveIntensity = tile.glow * (1.7 + tile.swell * 1.6);
+        tile.glass.opacity = 0.42 + tile.glow * 0.5;
+        tile.halo.opacity = tile.glow * (0.28 + tile.swell * 0.35);
+      }
+    }
+    this.run(dt, calm);
+  }
+
+  /** Send beads of light from the battery to the ends of the live wires. */
+  private run(dt: number, calm: boolean): void {
+    for (const pulse of this.pulses) {
+      if (pulse.path.length === 0) {
+        pulse.mesh.visible = false;
+        pulse.rest -= dt;
+        if (pulse.rest <= 0) this.send(pulse);
+        continue;
+      }
+      pulse.at += dt * PULSE_SPEED;
+      if (pulse.at >= pulse.path.length) {
+        // A loose end spits where the wire stops.
+        const { x, y, z } = pulse.mesh.position;
+        if (pulse.last !== -1 && !calm) this.sparks.burst(x, y + 0.03, z, 3, 1.7, 0.4, 0.09);
+        pulse.path = [];
+        pulse.rest = 0.3 + Math.random() * 0.8;
+        continue;
+      }
+      this.placePulse(pulse);
+    }
+  }
+
+  private send(pulse: Pulse): void {
+    const { depth, from } = this.flow;
+    // Ends of the live wires: cells the spark goes on from to nowhere.
+    const ends = depth.map((_, cell) => cell).filter((cell) => depth[cell] >= 0 && !from.includes(cell));
+    if (ends.length === 0 || this.leaving > 0 || this.tiles.some((tile) => tile && tile.live && tile.wait > 0)) { pulse.rest = 0.3; return; }
+    let cell = ends[Math.floor(Math.random() * ends.length)];
+    const end = this.tiles[cell];
+    const ways = end && end.kind !== 'bulb' ? SIDES.filter((side) => side !== this.flow.entry[cell] && joins(end.kind, end.wanted & 3, side)) : [];
+    pulse.last = ways.length > 0 ? ways[Math.floor(Math.random() * ways.length)] : -1;
+    const path: number[] = [];
+    while (cell >= 0) { path.unshift(cell); cell = from[cell]; }
+    pulse.path = path;
+    pulse.at = 0;
+    this.placePulse(pulse);
+  }
+
+  /** In by one side of the tile, through the middle, out by the next: a curve on a bend, a line on the rest. */
+  private placePulse(pulse: Pulse): void {
+    const index = Math.floor(pulse.at);
+    const cell = pulse.path[index];
+    const tile = this.tiles[cell];
+    if (!tile) return;
+    const t = pulse.at - index;
+    const entry = this.flow.entry[cell];
+    const exit: Side | -1 = index === pulse.path.length - 1 ? pulse.last : opposite(this.flow.entry[pulse.path[index + 1]]);
+    const into = (1 - t) * (1 - t) * 0.5;
+    const out = t * t * 0.5;
+    pulse.mesh.visible = true;
+    pulse.mesh.position.set(
+      tile.x + STEP_X[entry] * into + (exit < 0 ? 0 : STEP_X[exit] * out),
+      WIRE_Y + 0.02,
+      tile.z + STEP_Y[entry] * into + (exit < 0 ? 0 : STEP_Y[exit] * out),
+    );
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    for (const thing of this.made) thing.dispose();
+  }
+}
