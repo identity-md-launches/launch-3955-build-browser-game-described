@@ -58,6 +58,8 @@ function setup(kit: Kit): Game {
   let running = false;
   /** Whether the opening hint was said: it waits for the first frame, which knows what the player is using. */
   let greeted = false;
+  /** Said once a level: it is worth knowing, not worth hearing every time. */
+  let toldOfDiode = false;
   let time = 0;
   const cheek = new THREE.Vector3();
   const buffer = new THREE.Vector2();
@@ -70,18 +72,41 @@ function setup(kit: Kit): Game {
   };
 
   const readouts = (): void => {
-    kit.hud.objective(`Level ${index + 1} of ${LEVELS.length}: ${LEVELS[index].name}`);
-    kit.hud.counter('bulbs', 'Bulbs lit', `${circuit.flow.lit} / ${circuit.flow.bulbs}`);
+    const { lit: burning, bulbs, dark, spoiled } = circuit.flow;
+    kit.hud.objective(`Level ${index + 1} of ${LEVELS.length}: light ${bulbs} bulbs${dark > 0 ? `, keep ${dark} dark` : ''}`);
+    kit.hud.counter('bulbs', 'Bulbs lit', `${burning} / ${bulbs}`);
+    kit.hud.counter('dark', 'Kept dark', dark > 0 ? `${dark - spoiled} / ${dark}` : null);
     kit.hud.counter('turns', 'Turns', String(circuit.count));
+    kit.hud.counter('score', 'Score', String(score));
+  };
+
+  /** The kit lists read-outs in the order they were first given, so each level gives them afresh. */
+  const clearReadouts = (): void => {
+    for (const id of ['bulbs', 'dark', 'turns', 'score']) kit.hud.counter(id, '', null);
   };
 
   const open = (next: number, snap: boolean): void => {
+    clearReadouts();
     index = next;
     lit = -1;
     cheered = false;
+    toldOfDiode = false;
     circuit = new Circuit(LEVELS[index].layout);
     board?.dispose();
-    board = new BoardView(circuit.layout, circuit.turns, circuit.flow, parts, sparks, { lit: (burning) => { if (running) sound.ring(burning); } });
+    board = new BoardView(circuit.layout, circuit.turns, circuit.flow, parts, sparks, {
+      lit: (burning) => { if (running) sound.ring(burning); },
+      spoiled: () => {
+        if (!running) return;
+        sound.play('spoiled');
+        kit.hud.say(circuit.flow.lit === circuit.flow.bulbs ? 'Every bulb is lit, but a caged one is too.' : 'A caged bulb is lit. Turn the spark away from it.', 3.5);
+      },
+      blocked: () => {
+        if (!running) return;
+        sound.play('blocked');
+        if (!toldOfDiode) kit.hud.say('The spark ran into the wrong end of a diode.', 3.5);
+        toldOfDiode = true;
+      },
+    });
     scene.add(board.group);
     bench.arrange(circuit.layout);
     pikachu.group.position.copy(bench.stand);
@@ -109,6 +134,27 @@ function setup(kit: Kit): Game {
     solved += 1;
     score += LEVEL_POINTS + Math.max(0, TIDY_POINTS - Math.max(0, circuit.count - LEVELS[index].par) * COST_OF_A_TURN);
     turns += circuit.count;
+    readouts();
+  };
+
+  /** The press on this tile did nothing: say so, and why if there is a reason worth giving. */
+  const refuse = (): void => {
+    sound.play('refuse');
+    marker.refuse();
+    board?.refuse(cell());
+    const piece = circuit.layout.pieces[cell()];
+    if (!piece) return;
+    if (piece.links > 0) kit.hud.say(piece.links > 2 ? 'Bolted down. Either switch turns this tile.' : 'Bolted down. The switch with the same mark turns this tile.', 3);
+    else if (piece.kind === 'diode') kit.hud.say('Bolted down. This diode stays as it is.', 3);
+    else kit.hud.say('Bulbs are bolted down. Bring the wire to them.', 3);
+  };
+
+  const turn = (): void => {
+    marker.press();
+    if (!circuit.turn(cell())) { refuse(); return; }
+    const piece = circuit.layout.pieces[cell()];
+    if (piece && piece.kind === 'switch') { sound.play('switch'); board?.flash(piece.links); } else sound.play('turn');
+    settle();
   };
 
   const finish = (): void => {
@@ -140,7 +186,8 @@ function setup(kit: Kit): Game {
       pikachu.cheer();
       sound.play('solve');
       sound.cheer();
-      kit.hud.say(circuit.count <= LEVELS[index].par ? 'Every bulb is lit, in the fewest turns there are!' : 'Every bulb is lit!', 2.4);
+      const { par } = LEVELS[index];
+      kit.hud.say(circuit.count <= par ? `Every bulb is lit, in the fewest turns there are: ${par}!` : `Every bulb is lit! ${circuit.count} turns. The fewest is ${par}.`, 2.4);
     }
     if (!last && before < ENJOY - LEAVE_BEFORE && lit >= ENJOY - LEAVE_BEFORE) board?.leave();
     if (lit < ENJOY) return;
@@ -148,7 +195,7 @@ function setup(kit: Kit): Game {
     pikachu.calmDown();
     open(index + 1, false);
     readouts();
-    kit.hud.say(LEVELS[index].hint, 7);
+    kit.hud.say(LEVELS[index].hint, 8);
   };
 
   /** Everything that moves whether or not a run is being played. */
@@ -162,6 +209,7 @@ function setup(kit: Kit): Game {
       const z = board.zOf(cell()) + cursor.leanY * 0.22;
       marker.update(dt, x, z, time, running && lit < 0 && board.laid, calm);
       pikachu.watch(x, z);
+      board.point(running && lit < 0 ? cell() : -1);
       bench.shine(board.burning());
     }
     pikachu.update(dt, time, calm);
@@ -206,12 +254,11 @@ function setup(kit: Kit): Game {
       } else {
         if (moved) sound.play('step');
         if (press.turn) {
-          marker.press();
-          if (circuit.turn(cell())) { sound.play('turn'); settle(); } else { sound.play('refuse'); board?.refuse(cell()); }
+          turn();
         } else if (press.undo) {
-          if (circuit.undo()) { undos += 1; sound.play('undo'); settle(); } else sound.play('refuse');
+          if (circuit.undo()) { undos += 1; sound.play('undo'); settle(); } else { sound.play('refuse'); marker.refuse(); }
         } else if (press.restart) {
-          if (circuit.restart()) { restarts += 1; sound.play('restart'); settle(); } else sound.play('refuse');
+          if (circuit.restart()) { restarts += 1; sound.play('restart'); settle(); } else { sound.play('refuse'); marker.refuse(); }
         }
       }
       animate(dt);
@@ -235,6 +282,8 @@ function setup(kit: Kit): Game {
           fewestMoves: LEVELS[index].par,
           bulbs: circuit.flow.bulbs,
           bulbsLit: circuit.flow.lit,
+          bulbsToKeepDark: circuit.flow.dark,
+          bulbsSpoiled: circuit.flow.spoiled,
           undos,
           restarts,
         },

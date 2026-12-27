@@ -3,7 +3,7 @@
 // effect for each thing the player does. All of it goes to the kit's output.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'step' | 'turn' | 'refuse' | 'undo' | 'restart' | 'solve';
+export type SoundName = 'step' | 'turn' | 'refuse' | 'undo' | 'restart' | 'solve' | 'switch' | 'blocked' | 'spoiled';
 
 export interface Sound {
   play(name: SoundName): void;
@@ -126,6 +126,9 @@ export function createSound(kit: Kit): Sound {
       const t = ctx.currentTime;
       if (name === 'step') tick(t, 0.03, 0.12, 2600, 2);
       else if (name === 'turn') { tick(t, 0.04, 0.5, 1500, 1.4); tick(t + 0.075, 0.05, 0.65, 620, 1.2); tone(150, t + 0.07, 0.09, 0.22, 'triangle', 90); }
+      else if (name === 'switch') { tick(t, 0.05, 0.6, 900, 1.6); tone(110, t, 0.16, 0.3, 'triangle', 62); for (let i = 0; i < 3; i += 1) tick(t + 0.08 + i * 0.035, 0.04, 0.45, 1300 - i * 260, 1.6); tone(330, t + 0.09, 0.14, 0.08, 'triangle', 440); }
+      else if (name === 'blocked') { tick(t + 0.12, 0.16, 0.35, 2400, 5); tone(233, t + 0.12, 0.2, 0.09, 'sawtooth', 116); }
+      else if (name === 'spoiled') { tone(155, t, 0.42, 0.15, 'sawtooth', 146); tone(164, t, 0.42, 0.15, 'sawtooth', 155); tick(t, 0.2, 0.3, 700, 2); }
       else if (name === 'refuse') { tone(130, t, 0.1, 0.22, 'square', 98); tick(t, 0.05, 0.3, 380, 1); }
       else if (name === 'undo') { tick(t, 0.04, 0.4, 700, 1.4); tick(t + 0.07, 0.04, 0.4, 1500, 1.4); tone(420, t, 0.13, 0.1, 'triangle', 280); }
       else if (name === 'restart') { for (let i = 0; i < 5; i += 1) tick(t + i * 0.045, 0.05, 0.4, 1700 - i * 240, 1.4); tone(520, t, 0.3, 0.12, 'triangle', 170); }

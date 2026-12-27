@@ -2,8 +2,8 @@
 // lighting up in the order the spark reaches them, and the pulses that run along
 // the live wires.
 import * as THREE from 'three';
-import { isBulb, joins, opposite, SIDES, STEP_X, STEP_Y, type Flow, type Kind, type Layout, type Side } from './rules';
-import { BOARD_TOP, TILE_TOP, WIRE_Y, type Parts } from './parts';
+import { gives, isBulb, opposite, SIDES, STEP_X, STEP_Y, type Flow, type Kind, type Layout, type Side } from './rules';
+import { BOARD_TOP, MARKS, TILE_TOP, WIRE_Y, type Mark, type Parts } from './parts';
 import type { Sparks } from './sparks';
 
 /** Seconds the spark takes to cross one tile. */
@@ -11,6 +11,9 @@ const CROSSING = 0.055;
 const TURN_SPEED = 16;
 const PULSES = 5;
 const PULSE_SPEED = 6.5;
+/** A diode's arrow as painted, and while the spark is held at its wrong end. */
+const ARROW = new THREE.Color(0xf1e8d2);
+const STOPPED = new THREE.Color(0xd8281a);
 
 interface Tile {
   readonly kind: Kind;
@@ -20,6 +23,13 @@ interface Tile {
   readonly wire: THREE.MeshStandardMaterial;
   readonly glass: THREE.MeshStandardMaterial | null;
   readonly halo: THREE.MeshBasicMaterial | null;
+  /** The arrow on a diode. It burns red while the spark pushes at the wrong end. */
+  readonly arrow: THREE.MeshStandardMaterial | null;
+  readonly links: number;
+  blocked: boolean;
+  /** A blink of the contacts as the tile turns, and of a diode that has just refused the spark, 1 falling to 0. */
+  contact: number;
+  jolt: number;
   /** Quarter turns shown, which run on past 4 so a tile never spins the long way back. */
   angle: number;
   wanted: number;
@@ -42,9 +52,16 @@ interface Pulse {
   rest: number;
 }
 
+/** Light thrown on the bench by a bulb that burns. red is one that should not. */
+export interface Glow { readonly x: number; readonly z: number; readonly glow: number; readonly red: boolean }
+
 export interface BoardEvents {
   /** The spark reached a bulb: how many now burn. */
   lit(burning: number): void;
+  /** The spark reached a bulb that has to stay dark. */
+  spoiled(): void;
+  /** The spark ran into the wrong end of a diode. */
+  blocked(): void;
 }
 
 export class BoardView {
@@ -55,6 +72,9 @@ export class BoardView {
   private readonly pulses: Pulse[] = [];
   private readonly sparks: Sparks;
   private readonly events: BoardEvents;
+  private readonly marks: Array<{ readonly bit: number; readonly material: THREE.MeshStandardMaterial; readonly rest: number; flash: number; near: number }>;
+  /** The switches that have to do with the tile the player is on. */
+  private pointed = 0;
   private flow: Flow;
   private age = 0;
   private leaving = 0;
@@ -65,6 +85,12 @@ export class BoardView {
     this.events = events;
     this.flow = flow;
     const { width, height } = layout;
+    const solid = (geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
 
     const base = new THREE.Mesh(this.keep(new THREE.BoxGeometry(width + 0.12, BOARD_TOP, height + 0.12)), parts.board);
     base.position.y = BOARD_TOP / 2;
@@ -80,14 +106,22 @@ export class BoardView {
       this.add(across);
     }
 
+    const marks = new Map<Mark, THREE.MeshStandardMaterial>();
+    this.marks = MARKS.map(([mark, bit]) => {
+      const material = this.keep(parts.mark[mark].clone());
+      marks.set(mark, material);
+      return { bit, material, rest: material.emissiveIntensity, flash: 0, near: 0 };
+    });
+
     this.tiles = layout.pieces.map((piece, cell) => {
       if (!piece) return null;
       const group = new THREE.Group();
       const x = this.xOf(cell);
       const z = this.zOf(cell);
-      const bulb = isBulb(piece.kind);
+      const cage = piece.kind === 'dark';
+      const bulb = isBulb(piece.kind) || cage;
       const wire = this.keep(parts.copper.clone());
-      const body = new THREE.Mesh(parts.tile, bulb ? parts.bolted : parts.loose);
+      const body = new THREE.Mesh(parts.tile, piece.bolted ? parts.bolted : parts.loose);
       body.castShadow = true;
       body.receiveShadow = true;
       const line = new THREE.Mesh(parts.wire[piece.kind], wire);
@@ -99,20 +133,32 @@ export class BoardView {
       if (bulb) {
         const socket = new THREE.Mesh(parts.socket, parts.brass);
         socket.castShadow = true;
-        glass = this.keep(parts.bulb.clone());
+        glass = this.keep((cage ? parts.smoked : parts.bulb).clone());
         const globe = new THREE.Mesh(parts.glass, glass);
         globe.castShadow = true;
         globe.renderOrder = 2;
-        halo = this.keep(parts.haloLight.clone());
+        halo = this.keep((cage ? parts.redLight : parts.haloLight).clone());
         const light = new THREE.Mesh(parts.halo, halo);
         light.position.y = TILE_TOP + 0.03;
         light.renderOrder = 1;
         group.add(socket, new THREE.Mesh(parts.filament, wire), globe, light);
+        if (cage) group.add(solid(parts.cage, parts.steel));
+      }
+      let arrow: THREE.MeshStandardMaterial | null = null;
+      if (piece.kind === 'diode') {
+        arrow = this.keep(parts.paint.clone());
+        group.add(solid(parts.block, parts.bakelite), solid(parts.arrow, arrow));
+      }
+      for (const [mark, bit] of MARKS) {
+        const colour = marks.get(mark);
+        if (!colour || (piece.links & bit) === 0) continue;
+        if (piece.kind === 'switch') group.add(solid(parts.dial[mark], colour), solid(parts.pointer, parts.bakelite));
+        else group.add(solid(piece.links === bit ? parts.studs[mark].whole : parts.studs[mark].half, colour));
       }
       group.position.set(x, 0, z);
       group.rotation.y = -turns[cell] * Math.PI / 2;
       this.group.add(group);
-      return { kind: piece.kind, x, z, group, wire, glass, halo, angle: turns[cell], wanted: turns[cell], live: false, wait: 0, glow: 0, shake: 0, swell: 0, drop: 0.25 + (x + z + (width + height) / 2) * 0.045 };
+      return { kind: piece.kind, x, z, group, wire, glass, halo, arrow, links: piece.links, blocked: false, contact: 0, jolt: 0, angle: turns[cell], wanted: turns[cell], live: false, wait: 0, glow: 0, shake: 0, swell: 0, drop: 0.25 + (x + z + (width + height) / 2) * 0.045 };
     });
 
     const bead = this.keep(new THREE.SphereGeometry(0.085, 12, 8));
@@ -155,6 +201,7 @@ export class BoardView {
     this.flow = flow;
     // The spark is already standing in whatever stays lit, so only the newly reached tiles wait for it.
     let first = Infinity;
+    let stopped = false;
     this.tiles.forEach((tile, cell) => {
       if (tile && flow.depth[cell] >= 0 && !tile.live) first = Math.min(first, flow.depth[cell]);
     });
@@ -163,10 +210,15 @@ export class BoardView {
       let quarter = (((turns[cell] - tile.wanted) % 4) + 4) % 4;
       if (quarter === 3) quarter = -1;
       tile.wanted += quarter;
+      if (quarter !== 0) tile.contact = 1;
       const live = flow.depth[cell] >= 0;
       if (live && !tile.live) tile.wait = 0.13 + (flow.depth[cell] - first) * CROSSING;
       tile.live = live;
+      const blocked = flow.blocked.includes(cell);
+      if (blocked && !tile.blocked) { tile.jolt = 1; stopped = true; }
+      tile.blocked = blocked;
     });
+    if (stopped) this.events.blocked();
     for (const pulse of this.pulses) {
       pulse.path = [];
       pulse.rest = 0.45 + Math.random() * 0.9;
@@ -176,7 +228,19 @@ export class BoardView {
   /** The tile will not turn: a small wobble says so. */
   refuse(cell: number): void {
     const tile = this.tiles[cell];
-    if (tile) tile.shake = 1;
+    if (!tile) return;
+    tile.shake = 1;
+    this.flash(tile.links);
+  }
+
+  /** The marks of these switches blink, on the switches and on every tile they turn. */
+  flash(links: number): void {
+    for (const mark of this.marks) if ((mark.bit & links) !== 0) mark.flash = 1;
+  }
+
+  /** The player is on this tile: the marks of its switches glow. */
+  point(cell: number): void {
+    this.pointed = this.tiles[cell]?.links ?? 0;
   }
 
   /** Lift the tiles away, before the next level. */
@@ -185,21 +249,32 @@ export class BoardView {
   }
 
   /** The bulbs that burn now and how brightly, for the lights on the bench. */
-  burning(): Array<{ x: number; z: number; glow: number }> {
-    const out: Array<{ x: number; z: number; glow: number }> = [];
-    for (const tile of this.tiles) if (tile && tile.halo && tile.glow > 0.01) out.push({ x: tile.x, z: tile.z, glow: tile.glow });
+  burning(): Glow[] {
+    const out: Glow[] = [];
+    for (const tile of this.tiles) if (tile && tile.halo && tile.glow > 0.01) out.push({ x: tile.x, z: tile.z, glow: tile.glow, red: tile.kind === 'dark' });
     return out;
   }
 
   update(dt: number, time: number, calm: boolean): void {
     this.age += dt;
     if (this.leaving > 0) this.leaving += dt;
+    for (const mark of this.marks) {
+      mark.flash = Math.max(0, mark.flash - dt * 2.4);
+      mark.near += (((this.pointed & mark.bit) !== 0 ? 1 : 0) - mark.near) * (1 - Math.exp(-dt * 14));
+      mark.material.emissiveIntensity = mark.rest + mark.near * (0.55 + (calm ? 0 : Math.sin(time * 5) * 0.12)) + mark.flash * 1.1;
+    }
     for (const tile of this.tiles) {
       if (!tile) continue;
       tile.angle += (tile.wanted - tile.angle) * (1 - Math.exp(-dt * TURN_SPEED));
       const turning = Math.min(1, Math.abs(tile.wanted - tile.angle) * 2.2);
       tile.shake = Math.max(0, tile.shake - dt * 4);
       tile.swell = Math.max(0, tile.swell - dt * 2.2);
+      tile.contact = Math.max(0, tile.contact - dt * 4.5);
+      tile.jolt = Math.max(0, tile.jolt - dt * 1.6);
+      if (tile.arrow) {
+        tile.arrow.color.lerpColors(ARROW, STOPPED, tile.blocked ? 1 : 0);
+        tile.arrow.emissiveIntensity = tile.blocked ? 0.35 + tile.jolt * (calm ? 0.5 : 1.2 + Math.sin(time * 40) * 0.5) : 0;
+      }
       tile.group.rotation.y = -tile.angle * Math.PI / 2 + Math.sin(tile.shake * 18) * tile.shake * 0.09;
 
       // In at the start of a level, a tile at a time from the near left; out again at the end.
@@ -213,17 +288,22 @@ export class BoardView {
         tile.wait -= dt;
         if (tile.wait <= 0 && tile.halo) {
           tile.swell = 1;
-          this.sparks.burst(tile.x, TILE_TOP + 0.4, tile.z, calm ? 6 : 22, 3.2, 0.6, 0.13);
-          this.events.lit(this.tiles.filter((other) => other && other.halo && other.live && other.wait <= 0).length);
+          if (tile.kind === 'dark') {
+            tile.shake = 1;
+            this.events.spoiled();
+          } else {
+            this.sparks.burst(tile.x, TILE_TOP + 0.4, tile.z, calm ? 6 : 22, 3.2, 0.6, 0.13);
+            this.events.lit(this.tiles.filter((other) => other && isBulb(other.kind) && other.live && other.wait <= 0).length);
+          }
         }
       }
       const on = tile.live && tile.wait <= 0 ? 1 : 0;
       tile.glow += (on - tile.glow) * (1 - Math.exp(-dt * (on ? 18 : 11)));
       const flicker = 1 + Math.sin(time * 21 + tile.x * 3 + tile.z * 5) * (calm ? 0 : 0.06);
-      tile.wire.emissiveIntensity = tile.glow * 1.5 * flicker;
+      tile.wire.emissiveIntensity = tile.glow * 1.5 * flicker + tile.contact * (1 - tile.glow) * 0.5;
       if (tile.glass && tile.halo) {
         tile.glass.emissiveIntensity = tile.glow * (1.7 + tile.swell * 1.6);
-        tile.glass.opacity = 0.42 + tile.glow * 0.5;
+        tile.glass.opacity = (tile.kind === 'dark' ? 0.72 : 0.42) + tile.glow * (tile.kind === 'dark' ? 0.2 : 0.5);
         tile.halo.opacity = tile.glow * (0.28 + tile.swell * 0.35);
       }
     }
@@ -259,7 +339,7 @@ export class BoardView {
     if (ends.length === 0 || this.leaving > 0 || this.tiles.some((tile) => tile && tile.live && tile.wait > 0)) { pulse.rest = 0.3; return; }
     let cell = ends[Math.floor(Math.random() * ends.length)];
     const end = this.tiles[cell];
-    const ways = end && end.kind !== 'bulb' ? SIDES.filter((side) => side !== this.flow.entry[cell] && joins(end.kind, end.wanted & 3, side)) : [];
+    const ways = end ? SIDES.filter((side) => side !== this.flow.entry[cell] && gives(end.kind, end.wanted & 3, side)) : [];
     pulse.last = ways.length > 0 ? ways[Math.floor(Math.random() * ways.length)] : -1;
     const path: number[] = [];
     while (cell >= 0) { path.unshift(cell); cell = from[cell]; }

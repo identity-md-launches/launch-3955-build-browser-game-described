@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Kit } from '../platform/kit/types';
+import type { Glow } from './board';
 import type { Parts } from './parts';
 import { BOARD_TOP, WIRE_Y } from './parts';
 import { STEP_X, STEP_Y, type Layout } from './rules';
@@ -12,7 +13,11 @@ export const BATTERY_TOP = 0.86;
 const BATTERY_RADIUS = 0.62;
 /** From the edge of the board to the middle of the battery. */
 const BATTERY_GAP = 1.12;
+/** Bulbs that throw real light. The glow round each one is drawn whatever the number. */
 const LAMPS = 4;
+const LAMPS_HIGH = 6;
+/** Wide enough that its edge stays out of the picture when the largest board is shown small behind a menu. */
+const BENCH = 112;
 
 export interface Bench {
   /** The middle of the battery's top, where Pikachu stands. */
@@ -20,7 +25,7 @@ export interface Bench {
   /** Set the battery, its lead and the tools round a board. */
   arrange(layout: Layout): void;
   /** Light the bench from the bulbs that burn. */
-  shine(bulbs: ReadonlyArray<{ x: number; z: number; glow: number }>): void;
+  shine(bulbs: readonly Glow[]): void;
 }
 
 export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
@@ -31,9 +36,9 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
   generator.dispose();
 
   const planks = wood(kit);
-  planks.map.repeat.set(3, 3);
-  planks.bump.repeat.set(3, 3);
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(48, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: planks.map, bumpMap: planks.bump, bumpScale: 2.2, roughness: 0.74 }));
+  planks.map.repeat.set(BENCH / 16, BENCH / 16);
+  planks.bump.repeat.set(BENCH / 16, BENCH / 16);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(BENCH, BENCH).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: planks.map, bumpMap: planks.bump, bumpScale: 2.2, roughness: 0.74 }));
   top.receiveShadow = true;
   scene.add(top);
 
@@ -50,7 +55,7 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
   lamp.shadow.normalBias = 0.02;
   scene.add(lamp, lamp.target);
   // The number of lights never changes, so no level makes the shaders build again.
-  const glows = Array.from({ length: LAMPS }, () => {
+  const glows = Array.from({ length: kit.quality === 'high' ? LAMPS_HIGH : LAMPS }, () => {
     const light = new THREE.PointLight(0xffb84a, 0, 5, 1.8);
     light.position.y = 1.1;
     scene.add(light);
@@ -123,7 +128,9 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
       glows.forEach((light, i) => {
         const bulb = i < bulbs.length ? bulbs[i] : null;
         light.intensity = bulb ? bulb.glow * 3.2 : 0;
-        if (bulb) light.position.set(bulb.x, BOARD_TOP + 0.95, bulb.z);
+        if (!bulb) return;
+        light.color.setHex(bulb.red ? 0xff3a1c : 0xffb84a);
+        light.position.set(bulb.x, BOARD_TOP + 0.95, bulb.z);
       });
     },
   };
