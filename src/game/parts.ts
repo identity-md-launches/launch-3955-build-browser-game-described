@@ -50,6 +50,8 @@ export interface Parts {
   readonly paint: THREE.MeshStandardMaterial;
   readonly bakelite: THREE.MeshStandardMaterial;
   readonly steel: THREE.MeshStandardMaterial;
+  /** A brass strap with two screws, for a corner of the frame. It fits the far left one. */
+  readonly strap: THREE.BufferGeometry;
 }
 
 /** A wire from the middle of the tile to one side, with the contact it ends in. */
@@ -102,6 +104,15 @@ function cage(): THREE.BufferGeometry {
   return joinedAt([hoop().rotateY(Math.PI / 4), hoop().rotateY(-Math.PI / 4), new THREE.TorusGeometry(0.31, 0.021, 8, 32).rotateX(Math.PI / 2).translate(0, 0.27, 0), new THREE.TorusGeometry(0.33, 0.026, 8, 32).rotateX(Math.PI / 2)], TILE_TOP + 0.06);
 }
 
+function strap(): THREE.BufferGeometry {
+  const screw = (x: number, z: number): THREE.BufferGeometry => new THREE.CylinderGeometry(0.045, 0.05, 0.03, 14).translate(x, 0.375, z);
+  return joinedAt([
+    new RoundedBoxGeometry(0.56, 0.3, 0.2, 2, 0.02).translate(0.2, 0.205, 0),
+    new RoundedBoxGeometry(0.2, 0.3, 0.56, 2, 0.02).translate(0, 0.205, 0.2),
+    screw(0.37, 0), screw(0, 0.37), screw(0, 0),
+  ], 0);
+}
+
 export function createParts(kit: Kit): Parts {
   const loose = tileFace(kit, false);
   const bolted = tileFace(kit, true);
@@ -138,6 +149,7 @@ export function createParts(kit: Kit): Parts {
     },
     block: new RoundedBoxGeometry(0.5, 0.2, 0.5, 3, 0.05).translate(0, WIRE_Y, 0),
     arrow: arrow(),
+    strap: strap(),
     cage: cage(),
     socket: new THREE.CylinderGeometry(0.19, 0.23, 0.2, 28).translate(0, TILE_TOP + 0.1, 0),
     glass: new THREE.LatheGeometry([[0.001, 0.5], [0.12, 0.485], [0.22, 0.42], [0.265, 0.31], [0.25, 0.19], [0.19, 0.09], [0.15, 0]].map(([r, y]) => new THREE.Vector2(r, y)), 32).translate(0, TILE_TOP + 0.17, 0),
@@ -145,14 +157,14 @@ export function createParts(kit: Kit): Parts {
     halo: new THREE.PlaneGeometry(3, 3).rotateX(-Math.PI / 2),
     loose: new THREE.MeshStandardMaterial({ map: loose.map, bumpMap: loose.bump, bumpScale: 1.2, roughness: 0.62, metalness: 0.05 }),
     bolted: new THREE.MeshStandardMaterial({ map: bolted.map, bumpMap: bolted.bump, bumpScale: 1.6, roughness: 0.5, metalness: 0.45 }),
-    brass: new THREE.MeshStandardMaterial({ color: 0xc9a45a, bumpMap: brushed, bumpScale: 0.5, roughness: 0.36, metalness: 0.9 }),
+    brass: new THREE.MeshStandardMaterial({ color: 0xc9a45a, bumpMap: brushed, bumpScale: 0.25, roughness: 0.36, metalness: 0.9 }),
     board: new THREE.MeshStandardMaterial({ map: board.map, bumpMap: board.bump, bumpScale: 1, roughness: 0.55, metalness: 0.1 }),
-    rail: new THREE.MeshStandardMaterial({ color: 0x2b2f36, bumpMap: brushed, bumpScale: 0.8, roughness: 0.48, metalness: 0.6 }),
-    copper: new THREE.MeshStandardMaterial({ color: 0xc27a48, bumpMap: brushed, bumpScale: 0.4, roughness: 0.38, metalness: 0.75, emissive: 0xffa010, emissiveIntensity: 0 }),
+    rail: new THREE.MeshStandardMaterial({ color: 0x33302f, bumpMap: brushed, bumpScale: 0.8, roughness: 0.42, metalness: 0.35 }),
+    copper: new THREE.MeshStandardMaterial({ color: 0xc27a48, bumpMap: brushed, bumpScale: 0.4, roughness: 0.38, metalness: 0.75, emissive: 0xff9a0c, emissiveIntensity: 0 }),
     bulb: new THREE.MeshStandardMaterial({ color: 0xdfe8ea, bumpMap: brushed, bumpScale: 0.1, roughness: 0.08, metalness: 0, transparent: true, opacity: 0.42, emissive: 0xffc53d, emissiveIntensity: 0 }),
-    haloLight: new THREE.MeshBasicMaterial({ map: glow(kit), color: 0xffb93a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    haloLight: new THREE.MeshBasicMaterial({ map: glow(kit), color: 0xffb93a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
     smoked: new THREE.MeshStandardMaterial({ color: 0x4a3f63, bumpMap: brushed, bumpScale: 0.1, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.72, emissive: 0xff2410, emissiveIntensity: 0 }),
-    redLight: new THREE.MeshBasicMaterial({ map: glow(kit), color: 0xff3018, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+    redLight: new THREE.MeshBasicMaterial({ map: glow(kit), color: 0xff3018, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
     paint: new THREE.MeshStandardMaterial({ color: 0xf1e8d2, bumpMap: brushed, bumpScale: 0.3, roughness: 0.55, emissive: 0xff2a12, emissiveIntensity: 0 }),
     bakelite: new THREE.MeshStandardMaterial({ color: 0x1d1a1c, bumpMap: brushed, bumpScale: 0.5, roughness: 0.4, metalness: 0.1 }),
     steel: new THREE.MeshStandardMaterial({ color: 0xc3c8d0, bumpMap: brushed, bumpScale: 0.4, roughness: 0.3, metalness: 0.85 }),

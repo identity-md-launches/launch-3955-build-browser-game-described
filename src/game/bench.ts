@@ -1,66 +1,130 @@
-// The workbench: the planks, the lamp over them, the battery Pikachu stands on with
-// its lead to the board, and the tools left lying round the edge.
+// The workbench at night: the planks, the lamp over them, the window the rain runs
+// down, and the battery with its lead to the board. What lies about is in tools.ts.
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { Kit } from '../platform/kit/types';
 import type { Glow } from './board';
 import type { Parts } from './parts';
 import { BOARD_TOP, WIRE_Y } from './parts';
 import { STEP_X, STEP_Y, type Layout } from './rules';
-import { batteryWrap, grain, makeRng, wood } from './textures';
+import { batteryWrap, contactPatch, grain, wood } from './textures';
+import { buildTools, type Patch } from './tools';
+import { RainWindow } from './window';
 
 export const BATTERY_TOP = 0.86;
 const BATTERY_RADIUS = 0.62;
 /** From the edge of the board to the middle of the battery. */
 const BATTERY_GAP = 1.12;
 /** Bulbs that throw real light. The glow round each one is drawn whatever the number. */
-const LAMPS = 4;
-const LAMPS_HIGH = 6;
+const LAMPS: Record<Kit['quality'], number> = { low: 2, medium: 4, high: 6 };
 /** Wide enough that its edge stays out of the picture when the largest board is shown small behind a menu. */
 const BENCH = 112;
+const NIGHT = 0x0d0b10;
+const LAMP_POWER = 540;
 
 export interface Bench {
   /** The middle of the battery's top, where Pikachu stands. */
   readonly stand: THREE.Vector3;
+  /** Where the lead meets the board. */
+  readonly plug: THREE.Vector3;
+  readonly steam: THREE.Vector3;
+  readonly smoke: THREE.Vector3;
   /** Set the battery, its lead and the tools round a board. */
-  arrange(layout: Layout): void;
+  arrange(layout: Layout, upright: boolean): void;
   /** Light the bench from the bulbs that burn. */
   shine(bulbs: readonly Glow[]): void;
+  /** Every lit thing on the bench swells for a moment: a board is solved. */
+  surge(): void;
+  /** Lightning, a long way off. */
+  flicker(): void;
+  /** Haze the far side of the bench, for a camera that far away. */
+  haze(distance: number): void;
+  update(dt: number, time: number, lit: number, calm: boolean): void;
+}
+
+/** The room the metal and the glass reflect: dark, with a warm lamp over it and a cold window to one side. */
+function room(): THREE.Scene {
+  const scene = new THREE.Scene();
+  const panel = (red: number, green: number, blue: number, wide: number, tall: number, x: number, y: number, z: number): void => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(wide, tall), new THREE.MeshBasicMaterial({ color: new THREE.Color(red, green, blue), side: THREE.DoubleSide }));
+    mesh.position.set(x, y, z);
+    mesh.lookAt(0, 0, 0);
+    scene.add(mesh);
+  };
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.16, 0.12, 0.1), side: THREE.BackSide })));
+  panel(0.34, 0.2, 0.11, 19, 19, 0, -6.8, 0.01);
+  panel(16, 11, 6, 3.4, 3.4, -3, 6, 2);
+  for (const [x, y] of [[-1.3, 3.4], [1.3, 3.4], [-1.3, 0.8], [1.3, 0.8]]) panel(1.6, 2.6, 4.2, 2.2, 2.2, 6 + x, y + 1, -8);
+  panel(1.1, 0.8, 0.5, 1.2, 7, -9, 1, -3);
+  panel(0.7, 0.6, 0.55, 7, 1, 2, 3, 9.4);
+  return scene;
 }
 
 export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
-  scene.background = new THREE.Color(0x120c08);
+  scene.background = new THREE.Color(NIGHT);
+  const fog = new THREE.Fog(NIGHT, 20, 60);
+  scene.fog = fog;
   const generator = new THREE.PMREMGenerator(kit.renderer);
-  scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.32;
+  scene.environment = generator.fromScene(room(), 0.03).texture;
+  scene.environmentIntensity = 0.5;
   generator.dispose();
 
   const planks = wood(kit);
-  planks.map.repeat.set(BENCH / 16, BENCH / 16);
-  planks.bump.repeat.set(BENCH / 16, BENCH / 16);
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(BENCH, BENCH).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: planks.map, bumpMap: planks.bump, bumpScale: 2.2, roughness: 0.74 }));
+  planks.map.repeat.set(BENCH / 12, BENCH / 12);
+  planks.bump.repeat.set(BENCH / 12, BENCH / 12);
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(BENCH, BENCH).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: planks.map, bumpMap: planks.bump, bumpScale: 2.6, roughness: 0.66 }));
   top.receiveShadow = true;
   scene.add(top);
 
   // One warm lamp over the bench, up and to the left, that falls away towards the corners.
-  scene.add(new THREE.HemisphereLight(0xbfd0ff, 0x3a2414, 0.55));
-  const lamp = new THREE.SpotLight(0xffe2b8, 640, 60, 0.52, 0.85, 2);
+  const sky = new THREE.HemisphereLight(0x9fb4e8, 0x3a2414, 0.3);
+  scene.add(sky);
+  const lamp = new THREE.SpotLight(0xffdcaa, LAMP_POWER, 60, 0.5, 0.95, 2);
   lamp.position.set(-6, 15, 5);
   lamp.target.position.set(0, 0, 0);
   lamp.castShadow = true;
-  lamp.shadow.mapSize.setScalar(kit.quality === 'high' ? 2048 : 1024);
   lamp.shadow.camera.near = 6;
   lamp.shadow.camera.far = 32;
   lamp.shadow.bias = -0.0006;
   lamp.shadow.normalBias = 0.02;
+  lamp.shadow.radius = 2.6;
   scene.add(lamp, lamp.target);
-  // The number of lights never changes, so no level makes the shaders build again.
-  const glows = Array.from({ length: kit.quality === 'high' ? LAMPS_HIGH : LAMPS }, () => {
-    const light = new THREE.PointLight(0xffb84a, 0, 5, 1.8);
+  const rain = new RainWindow(kit);
+  scene.add(rain.light, rain.light.target);
+  const glows = Array.from({ length: LAMPS.high }, () => {
+    const light = new THREE.PointLight(0xffb84a, 0, 5.5, 1.7);
     light.position.y = 1.1;
     scene.add(light);
     return light;
   });
+
+  // Where a thing meets the wood it is darker, whatever the lamp does. On low quality this is all the shadow there is.
+  const under = [false, true].map((round) => new THREE.MeshBasicMaterial({ map: contactPatch(kit, round), color: 0x0a0503, transparent: true, opacity: 0.5, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+  const flat = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const patch: Patch = (width, depth, round) => {
+    const mesh = new THREE.Mesh(flat, under[round ? 1 : 0]);
+    mesh.scale.set(width, 1, depth);
+    mesh.position.y = 0.008;
+    return mesh;
+  };
+  const underBoard = patch(1, 1, false);
+  scene.add(underBoard);
+
+  /** What the quality setting decides. It can change in the middle of a run. */
+  let fitted: Kit['quality'] | null = null;
+  const fit = (): void => {
+    if (kit.quality === fitted) return;
+    fitted = kit.quality;
+    const size = fitted === 'high' ? 2048 : 1024;
+    if (lamp.shadow.mapSize.x !== size) {
+      lamp.shadow.mapSize.setScalar(size);
+      lamp.shadow.map?.dispose();
+      lamp.shadow.map = null;
+    }
+    // The number of lights only changes here, so no level makes the shaders build again.
+    glows.forEach((light, i) => { light.visible = i < LAMPS[kit.quality]; });
+    for (const material of under) material.opacity = fitted === 'low' ? 0.8 : 0.5;
+  };
+  fit();
 
   const cast = (mesh: THREE.Mesh, parent: THREE.Object3D): THREE.Mesh => {
     mesh.castShadow = true;
@@ -72,26 +136,30 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
   const battery = new THREE.Group();
   scene.add(battery);
   const brushed = grain(kit, 131, 18, 0.6);
-  const wrap = new THREE.MeshStandardMaterial({ map: batteryWrap(kit), bumpMap: brushed, bumpScale: 0.3, roughness: 0.42, metalness: 0.25 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec6, bumpMap: brushed, bumpScale: 0.6, roughness: 0.34, metalness: 0.9 });
+  const wrap = new THREE.MeshStandardMaterial({ map: batteryWrap(kit), bumpMap: brushed, bumpScale: 0.3, roughness: 0.36, metalness: 0.25 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xb9bec6, bumpMap: brushed, bumpScale: 0.6, roughness: 0.3, metalness: 0.9 });
   cast(new THREE.Mesh(new THREE.CylinderGeometry(BATTERY_RADIUS, BATTERY_RADIUS, 0.7, 48, 1, true), wrap), battery).position.y = 0.41;
   for (const y of [0.05, 0.77]) cast(new THREE.Mesh(new THREE.CylinderGeometry(BATTERY_RADIUS + 0.012, BATTERY_RADIUS + 0.012, 0.06, 48), steel), battery).position.y = y;
   cast(new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.52, 0.07, 48), parts.brass), battery).position.y = BATTERY_TOP - 0.035;
+  battery.add(patch(1.75, 1.75, true));
 
   // The lead is always live: Pikachu never lets go of it.
   const live = parts.copper.clone();
-  live.emissiveIntensity = 1.4;
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x9c2b20, bumpMap: brushed, bumpScale: 0.3, roughness: 0.6 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x9c2b20, bumpMap: brushed, bumpScale: 0.3, roughness: 0.5 });
   const lead = cast(new THREE.Mesh(new THREE.BufferGeometry(), rubber), scene);
-  const plug = cast(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.26), live), scene);
+  const jack = cast(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.13, 0.26), live), scene);
 
-  const tools = buildTools(kit, parts, steel);
-  scene.add(...tools);
+  const tools = buildTools(kit, parts, steel, patch);
+  scene.add(...tools.groups);
 
   const stand = new THREE.Vector3();
+  let swell = 0;
   return {
     stand,
-    arrange(layout) {
+    plug: jack.position,
+    steam: tools.steam,
+    smoke: tools.smoke,
+    arrange(layout, upright) {
       const { x, y, side } = layout.feed;
       const outX = STEP_X[side];
       const outZ = STEP_Y[side];
@@ -100,8 +168,8 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
       stand.set(edgeX + outX * BATTERY_GAP, BATTERY_TOP, edgeZ + outZ * BATTERY_GAP);
       battery.position.set(stand.x, 0, stand.z);
       battery.rotation.y = 0.5;
-      plug.position.set(edgeX + outX * 0.13, WIRE_Y - 0.02, edgeZ + outZ * 0.13);
-      plug.rotation.y = -side * Math.PI / 2 + Math.PI / 2;
+      jack.position.set(edgeX + outX * 0.13, WIRE_Y - 0.02, edgeZ + outZ * 0.13);
+      jack.rotation.y = -side * Math.PI / 2 + Math.PI / 2;
       const from = new THREE.Vector3(stand.x - outX * (BATTERY_RADIUS - 0.04), 0.76, stand.z - outZ * (BATTERY_RADIUS - 0.04) + 0.1);
       const curve = new THREE.CatmullRomCurve3([
         from,
@@ -111,78 +179,34 @@ export function buildBench(kit: Kit, scene: THREE.Scene, parts: Parts): Bench {
       ]);
       lead.geometry.dispose();
       lead.geometry = new THREE.TubeGeometry(curve, 24, 0.055, 10);
-      // The tools keep clear of the board and of Pikachu.
-      const w = layout.width / 2;
-      const h = layout.height / 2;
-      const [spool, driver, ...bits] = tools;
-      spool.position.set(w + 1.7, 0, -h + 0.7);
-      driver.position.set(w + 1.75, 0, h - 1.1);
-      const rand = makeRng(layout.width * 31 + layout.height);
-      bits.forEach((bit, i) => {
-        const left = i % 2 === 0;
-        bit.position.set((left ? -1 : 1) * (w + (left ? 2.9 : 2.6) + rand() * 1.6), 0, (rand() * 2 - 1) * (h + 0.3));
-        bit.rotation.y = rand() * Math.PI * 2;
-      });
+      // The pool of lamplight is as wide as the board needs.
+      lamp.angle = 0.34 + Math.max(layout.width, layout.height) * 0.022;
+      underBoard.scale.set(layout.width + 1.5, 1, layout.height + 1.5);
+      tools.arrange(layout, stand, upright);
     },
     shine(bulbs) {
       glows.forEach((light, i) => {
         const bulb = i < bulbs.length ? bulbs[i] : null;
-        light.intensity = bulb ? bulb.glow * 3.2 : 0;
+        light.intensity = bulb ? bulb.glow * (3.6 + swell * 4) : 0;
         if (!bulb) return;
         light.color.setHex(bulb.red ? 0xff3a1c : 0xffb84a);
         light.position.set(bulb.x, BOARD_TOP + 0.95, bulb.z);
       });
     },
+    surge() { swell = 1; },
+    flicker() { rain.flicker(); },
+    haze(distance) {
+      fog.near = distance + 1.5;
+      fog.far = distance + 30;
+    },
+    update(dt, time, lit, calm) {
+      fit();
+      swell = Math.max(0, swell - dt * 0.9);
+      // The lamp dips a little as bulbs come on, so their own light tells.
+      lamp.intensity = LAMP_POWER * (1 - lit * 0.16);
+      live.emissiveIntensity = 1.15 + swell * 0.8 + (calm ? 0 : Math.sin(time * 19) * 0.05);
+      rain.update(dt, calm);
+      tools.update(dt, time, lit, calm);
+    },
   };
-}
-
-/** A spool of wire, a screwdriver, and loose screws and resistors. */
-function buildTools(kit: Kit, parts: Parts, steel: THREE.Material): THREE.Group[] {
-  const rough = grain(kit, 149, 30, 0.7);
-  const paint = (color: number, roughness: number): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, bumpMap: rough, bumpScale: 0.5, roughness });
-  const make = (pieces: Array<[THREE.BufferGeometry, THREE.Material]>): THREE.Group => {
-    const group = new THREE.Group();
-    for (const [geometry, material] of pieces) {
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
-    }
-    return group;
-  };
-
-  const card = paint(0xb08d62, 0.85);
-  const coil: Array<[THREE.BufferGeometry, THREE.Material]> = [
-    [new THREE.CylinderGeometry(0.7, 0.7, 0.07, 40).translate(0, 0.035, 0), card],
-    [new THREE.CylinderGeometry(0.7, 0.7, 0.07, 40).translate(0, 0.7, 0), card],
-    [new THREE.CylinderGeometry(0.16, 0.16, 0.03, 24).translate(0, 0.74, 0), paint(0x1a1512, 0.9)],
-  ];
-  for (let i = 0; i < 6; i += 1) coil.push([new THREE.TorusGeometry(0.52, 0.055, 8, 40).rotateX(Math.PI / 2).translate(0, 0.13 + i * 0.1, 0), parts.copper]);
-  const spool = make(coil);
-
-  const handle = [[0.001, 0], [0.13, 0.01], [0.17, 0.1], [0.15, 0.3], [0.17, 0.75], [0.14, 0.92], [0.09, 1], [0.001, 1]].map(([r, y]) => new THREE.Vector2(r, y));
-  const driver = make([
-    [new THREE.LatheGeometry(handle, 8).rotateZ(Math.PI / 2).translate(0, 0.17, 0), paint(0x1f6f8b, 0.4)],
-    [new THREE.CylinderGeometry(0.045, 0.045, 1.3, 16).rotateZ(Math.PI / 2).translate(0.64, 0.17, 0), steel],
-    [new THREE.BoxGeometry(0.2, 0.03, 0.11).translate(1.36, 0.17, 0), steel],
-  ]);
-  driver.rotation.y = 1.15;
-
-  const bits: THREE.Group[] = [];
-  for (let i = 0; i < 8; i += 1) {
-    if (i % 4 < 2) {
-      bits.push(make([
-        [new THREE.CylinderGeometry(0.1, 0.07, 0.06, 18).rotateZ(Math.PI / 2).translate(-0.16, 0.1, 0), steel],
-        [new THREE.CylinderGeometry(0.035, 0.03, 0.32, 10).rotateZ(Math.PI / 2).translate(0.02, 0.09, 0), steel],
-      ]));
-    } else {
-      const bands = [0x7a3b12, 0x111111, 0xc0392b].map((color, k): [THREE.BufferGeometry, THREE.Material] => [new THREE.CylinderGeometry(0.083, 0.083, 0.035, 18).rotateZ(Math.PI / 2).translate(-0.09 + k * 0.08, 0.085, 0), paint(color, 0.6)]);
-      bits.push(make([
-        [new THREE.CapsuleGeometry(0.08, 0.26, 6, 16).rotateZ(Math.PI / 2).translate(0, 0.085, 0), paint(0xd2b98b, 0.6)],
-        [new THREE.CylinderGeometry(0.014, 0.014, 0.9, 6).rotateZ(Math.PI / 2).translate(0, 0.085, 0), steel],
-        ...bands,
-      ]));
-    }
-  }
-  return [spool, driver, ...bits];
 }

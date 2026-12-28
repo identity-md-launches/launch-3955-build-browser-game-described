@@ -1,18 +1,19 @@
 # Spark Circuit: design
 
-Stage 2 of 3. The game is `src/game`; everything outside it is the protected Tokies kit and
-is unchanged. The publisher rebuilds from `src/game` and ignores this file and `dist/`.
+Stage 3 of 3, the finished game. The game is `src/game`; everything outside it is the protected Tokies
+kit and is unchanged. The publisher rebuilds from `src/game` and ignores this file and `dist/`.
 
 ## Overview
 
-A 3D wiring puzzle on a lamplit workbench. Pikachu stands on a battery at the left edge of a
-board of square wire tiles; the player turns tiles until the spark reaches every bulb at once.
-One warm look: oak, slate tiles, copper wire, brass. Yellow glow means live, pale blue means
-"you are here", red means the spark is where it must not be. Pink and green belong to the two
-switches. Nothing else glows.
+A 3D wiring puzzle on a workbench on a rainy night. Pikachu stands on a battery at the left edge of a
+board of square wire tiles; the player turns tiles until the spark reaches every bulb at once. One look
+runs through it: oak, slate, copper and brass under a warm lamp, with cold moonlight through a wet window.
+Yellow glow means live, pale blue means "you are here", red means the spark is where it must not be. Pink
+and green belong to the two switches.
 
-The kit draws the title, pause, settings, controls and end screens, the read-outs and the touch
-buttons. The game draws only the 3D scene; it puts nothing on `kit.hud.canvas`.
+The kit draws the title, pause, settings, controls and end screens, the read-outs and the touch buttons.
+The game draws the scene, and one thing over it: a card that names a level as it opens and rates it when
+it is lit (`overlay.ts`).
 
 ## Levels
 
@@ -34,6 +35,10 @@ think through.
 Score: up to 1,000 a level, 500 for lighting it and 500 less 20 for each turn over the fewest. A turn
 that was undone does not count. No timer, no move limit, no way to fail.
 
+A lit board earns three marks on its card for the fewest turns, two for up to 6 over, otherwise one. The
+end screen counts the boards done in the fewest turns. The board behind the title (`SHOWCASE`) is lit
+already and is not one of the levels.
+
 ## Colors
 
 Theme handed to the kit (`gameDefinition.theme`, `src/game/index.ts`):
@@ -44,21 +49,26 @@ Theme handed to the kit (`gameDefinition.theme`, `src/game/index.ts`):
 | `ink` | `#fbf3e4` | read-outs over the scene |
 | `surface` | `#1b120b` | backing behind the menus |
 
-Scene materials:
+Card over the scene (`overlay.ts`): backing `rgba(20, 13, 9, 0.88)`, title `#fbf3e4`, second line and lit
+marks `#ffcf33`. Worst case, over pure white: 12.8:1 for the title and 9.6:1 for the gold.
+
+Scene materials. Each is a lit standard material with its own roughness and a generated bump map; the
+unlit ones are glows, beads of light and the dark patches under things.
 
 | Role | Value | Source |
 | --- | --- | --- |
 | Dark wire | `0xc27a48` copper | `parts.ts` `copper` |
-| Live wire | emissive `0xffa010`, intensity up to 1.5 | `parts.ts`, `board.ts` |
-| Lit bulb | emissive `0xffc53d`, plus a halo `0xffb93a` and a point light `0xffb84a` | `parts.ts`, `bench.ts` |
-| Caged bulb | smoked glass `0x4a3f63` in a steel cage; lit, emissive `0xff2410` and halo `0xff3018` | `parts.ts` `smoked`, `redLight` |
-| Round switch and its marks | `0xe0447f`, round studs | `parts.ts` `mark.round` |
-| Square switch and its marks | `0x86cc4a`, square studs | `parts.ts` `mark.square` |
+| Live wire | emissive `0xff9a0c`, intensity up to 1.25, more as a solved board hops | `parts.ts`, `board.ts` |
+| Lit bulb | emissive `0xffc53d`, halo `0xffb93a`, point light `0xffb84a` | `parts.ts`, `bench.ts` |
+| Caged bulb | smoked glass `0x4a3f63` in a steel cage; lit, emissive `0xff2410`, halo `0xff3018`, smoke | `parts.ts`, `air.ts` |
+| Round switch and its marks | `0xe0447f`, round studs; arcs `PINK` | `parts.ts`, `effects.ts` |
+| Square switch and its marks | `0x86cc4a`, square studs; arcs `GREEN` | `parts.ts`, `effects.ts` |
 | Diode arrow | `0xf1e8d2`; `0xd8281a` while the spark is held at its wrong end | `parts.ts` `paint`, `board.ts` |
 | Marker | `0x3f8ea8`, emissive `0x52cdf5`; `0xff4a2a` for a moment when a press is refused | `marker.ts` |
-| Turning tile, bolted tile | slate, near-black steel with four screws | `textures.ts` `tileFace` |
+| Turning tile, bolted tile | blue slate, near-black steel with four screws | `textures.ts` `tileFace` |
+| Frame | dark rail `0x33302f`, brass corner straps `0xc9a45a` | `parts.ts` `rail`, `strap` |
 | Pikachu | `0xf6bb12`, brown `0x8a4a1c`, cheeks `0xd9301c` | `pikachu.ts` |
-| Bench, board | oak planks, green etched board | `textures.ts` `wood`, `boardFace` |
+| Bench, board | oak planks with pores and knots, green etched board | `textures.ts` `wood`, `boardFace` |
 
 No state is shown by color alone. Live wires carry beads of light, bulbs gain a halo and ring a note,
 switches differ in shape as well as color, a caged bulb has its cage, a diode its arrow and bar. The
@@ -66,9 +76,16 @@ read-outs give the numbers.
 
 ## Typography
 
-All text is set by the kit: Rubik 400 to 800 on its screens, the system sans for read-outs.
-The game sets words only. They are sentence case, plain, and name the control in use
-("Drag to pick a tile, then tap Turn.").
+The kit sets its own text: Rubik 400 to 800 on its screens, the system sans for read-outs. The card uses
+Rubik as the kit loads it, falling back to the system sans:
+
+| Text on the card | Wide | Upright | Short |
+| --- | --- | --- | --- |
+| Title, weight 800 | 32 px | 26 px | 22 px |
+| Second line, weight 600 | 15 px | 13 px | 13 px |
+
+A title too wide for the free area is set smaller until it fits. Words are sentence case, plain, and name
+the control in use ("Drag to pick a tile, then tap Turn.").
 
 ## Read-outs
 
@@ -76,7 +93,8 @@ The game sets words only. They are sentence case, plain, and name the control in
 | --- | --- |
 | Objective | `Level 7 of 8: light 5 bulbs, keep 4 dark`, always showing |
 | Counters | Bulbs lit, Kept dark (only on boards with cages), Turns, Score, in that order |
-| Notice | what is new as a level opens; why a press was refused; that a cage is lit or a diode is blocked; turns taken against the fewest when a board is solved |
+| Notice | what is new as a level opens; why a press was refused; that a cage is lit or a diode is blocked; that every bulb is lit |
+| Card | `Level 3 of 8` and the level's name for 2.2 s; then `Perfect`, `Well wired` or `All lit` with three marks and the turns taken, for 2 s |
 
 ## Layout
 
@@ -87,17 +105,39 @@ picture to the middle of it. Margin: 22 px wide view, 8 px on phones.
 | Kit shape | In play | Behind a menu |
 | --- | --- | --- |
 | `wide` | centred between the objective and the notice line | in the right 46% |
-| `upright` | full width, above the action buttons | in the top quarter, above the panel |
+| `upright` | full width, above the action buttons; the tools move above and below the board | in the top quarter, above the panel |
 | `short` | centred beside the action buttons | in the right 46% |
+
+The card stands at the top middle of `free`, 16 px in on a wide view and 10 px on phones. If it cannot fit
+it is not drawn.
 
 One tile is one world unit. A board of any size fits without layout code. The bench is 112 units wide,
 so its edge stays out of the picture when the 8x8 board is shown small behind a menu.
 
 ## Elevation and shapes
 
-Heights are in `parts.ts`: board 0.2, tile face 0.38, wire 0.4. Tiles have rounded edges and a
-pale worn rim, and lift slightly while they turn. A spot lamp casts the only shadows. Bloom
-(`picture.ts`) is skipped at low quality. Lit bulbs throw light from 6 lamps at high quality, 4 below it.
+Heights are in `parts.ts`: board 0.2, tile face 0.38, wire 0.4. Tiles have rounded edges and a pale worn
+rim, and lift slightly while they turn. The card has a 14 px radius and no border or shadow.
+
+## Light and air
+
+| Piece | Source | What it does |
+| --- | --- | --- |
+| Lamp | `bench.ts` | warm spot, casts the shadows; its pool widens with the board and dips a little as bulbs come on |
+| Moonlight | `window.ts` | cold spot with a window for a slide: 12 panes, rain running down them, redrawn 15 times a second; far lightning every 40 to 80 seconds |
+| Bulbs | `bench.ts` | point lights at the first bulbs that burn, and a halo at every one |
+| Reflections | `bench.ts` `room` | a small dark room, warm panel above and cold window beside, made into `scene.environment` |
+| Fog | `bench.ts` `haze` | starts just past the board and moves with the camera |
+| Contact | `bench.ts` `patch` | a dark patch under everything that stands on the bench |
+| Dust, steam, smoke, moth | `air.ts` | drift in the lamplight; the moth rests on the mug and circles a lit bulb |
+
+| Quality | Bulb lights | Shadow map | Bloom | Edges | Dust | Rain on the panes |
+| --- | --- | --- | --- | --- | --- | --- |
+| high | 6 | 2048 | yes | 4 samples | 190 | moves |
+| medium | 4 | 1024 | yes | none | 120 | moves |
+| low | 2 | off (kit); darker contact patches | no | none | 60 | still |
+
+The setting is read every frame, so it can change in the middle of a run.
 
 ## Components
 
@@ -107,9 +147,13 @@ pale worn rim, and lift slightly while they turn. A spot lamp casts the only sha
 | Levels | `levels.ts` | plan of the starting board, a second grid saying what holds each tile, solution and moves in comments |
 | Board | `board.ts` | shows a `Circuit`; tiles light in the order the spark reaches them |
 | Marker, cursor | `marker.ts`, `controls.ts` | steps on move, glides on look |
-| Pikachu | `pikachu.ts` | idles, watches the marker, `cheer()`. Unchanged since stage 1 |
-| Bench | `bench.ts` | lights, battery, lead, tools; `arrange(layout)` per level |
-| Sound | `sound.ts` | tune fills out as bulbs light; effects; cheer |
+| Pikachu | `pikachu.ts` | idles, watches the marker, `cheer()`. Unchanged in this stage |
+| Bench | `bench.ts` | lights, battery, lead; `arrange(layout, upright)` per level |
+| Tools | `tools.ts` | soldering iron, mug, sketchbook, spool, screwdriver, loose bits, and a meter whose needle shows the share of bulbs lit |
+| Effects | `effects.ts` | pools of electric arcs and rings of light |
+| Card | `overlay.ts` | the only drawing on `kit.hud.canvas` |
+| Music | `music.ts` | key, chords and motif for each level, from a seed; parts join as bulbs light |
+| Sound | `sound.ts` | rain, hum, 14 effects placed left to right, the rising note for each bulb, the cheer; one limiter before `kit.audio.out` |
 
 | Action | Keyboard and mouse | Touch | Controller |
 | --- | --- | --- | --- |
@@ -125,15 +169,17 @@ Restart is a move too, so Undo takes it back.
 | Moment | Answer |
 | --- | --- |
 | Turn | tile lifts and turns, its contacts blink, the marker swells, a click |
-| Switch | the same on every linked tile, all their marks flash, a heavier clunk |
+| Switch | the same on every linked tile, arcs in the switch's color jump to each, all their marks flash, a heavier clunk |
 | On a switch or its tiles | the marks of that switch glow, so the player sees what belongs together |
 | Refused press | tile and marker shake, marker goes red, the notice says why |
-| Diode blocked | arrow turns red and flickers, a buzz |
+| Diode blocked | arrow turns red and flickers, red sparks at its wrong end, a buzz |
 | Cage lit | bulb burns red and shakes, a sour chord, "Kept dark" drops |
-| Bulb lit | swell, sparks, a note higher for each bulb |
+| Bulb lit | swell, sparks, a ring of light, a note higher for each bulb |
+| Board lit | arcs leap to every bulb, live tiles hop in the order the spark went, the lights surge, the camera leans in, fanfare and cheer |
+| Level opens | tiles drop in and clack, then the spark sets off |
 
-Tiles drop in and lift out between levels, Pikachu hops, wires flicker. With Reduce motion on, the
-drop, hops, flicker, loose-end sparks, marker pulse and marker shake stop; turning and lighting stay.
+With Reduce motion on, the drops, hops, arcs, flicker, lightning, loose-end sparks, camera lean, dust, moth,
+rain and marker pulse and shake stop. Turning, lighting, rings of light and all sound stay.
 
 ## Do and don't
 
@@ -145,43 +191,50 @@ drop, hops, flicker, loose-end sparks, marker pulse and marker shake stop; turni
 
 ## Validation record
 
-Run on the final source unless a row says otherwise. Node 24, headless Chromium with software WebGL.
+Node 24, headless Chromium with software WebGL. In the play tests the clock was stepped and 3D draw calls
+were made only for screenshots, so they check play, read-outs and layout, not speed.
 
 | Check | Result |
 | --- | --- |
 | `npx tsc --noEmit` | no errors |
-| `npm run build` | publisher's source check clean, 15 files; build succeeds |
-| Rules test, reading the moves from the comments in `levels.ts` | all 8 solve in exactly the fewest turns; every undo step matches the state before it, back to the start; restart matches the opening board; no bolted tile turns |
-| Solver, every route tried | each board has exactly one solution, and none starts solved |
-| Full run by keyboard, 1000x620, plus real mouse click and right click | 8 levels, `won` end screen, score 8,000, Play again: 0 failures |
-| Full run at 390x844 with the Turn, Undo and Restart buttons pressed, Reduce motion off | 0 failures |
-| Same run with Reduce motion on; 320x568 (levels 1 to 4), 844x390 (1 to 5), 768x1024 (all) | 0 failures; run before the last change, which only widened the bench |
-| Wrong moves: linked tile, tile on both switches, blocked diode, lit cage | each gives its notice and read-out, and undoes one move at a time |
-| Console and failed requests | none, apart from three's shadow-type warning and the test's own pixel read-back |
-| `design-critic` probe | 14 of 16; before the bench change. The two failures are in protected files, below |
+| `npm run build` | publisher's source check clean, 21 files; build succeeds |
+| Full run, 8 levels, by simulated controller, 1280x720 | won, score 8,000, 198 turns, 0 failures |
+| Full run by captured mouse, 1280x720 | the same; run before the card's wipe was changed |
+| Full run by touch drag and Turn button, 390x844 | the same |
+| Full run by touch, 844x390, Reduce motion on | the same; run before the card's wipe was changed |
+| Full run by mouse drag where capture is refused, 800x600 | the same; run before the last changes to looks and to the card |
+| Full run by keyboard, 1280x720, viewed on level 8 and the end screen | won, score 8,000 |
+| In every scripted run but the keyboard one | the card is inside the view and clear of every kit piece, twice a level; gone on the end screen; Play again and Quit to title work |
+| Undo, undo at the start, restart, undo of a restart, refused press | each does what it says |
+| Quality changed low, medium, high, low, high in play; view turned 960x540, 390x844, 844x390, 320x568 | play goes on, no errors |
+| Two minutes with no input | nothing is lost |
+| Sound rendered offline, 64 seconds, every effect | never silent; peaks between -17 and -4 dB; no clipping |
+| Requests off the page, console | none, apart from three's shadow-type warning |
+| Scene, level 1 to 8, high | 134,000 to 253,000 triangles, 284 to 584 draw calls with the shadow pass; every lit surface textured and reflecting |
+| `design-critic` probe | 15 of 17. Run on a copy of the export that stops drawing after its first frame, as software drawing timed the probe out. The two failures are in protected files, below |
 
-How the browser runs were made fast: the 3D draw calls were skipped during play and made only for
-screenshots, and time was stepped. In the touch runs the marker was moved with keys and the buttons
-pressed with touch pointer events; dragging was not repeated, as `controls.ts` has not changed since stage 1.
+Viewed as screenshots: title, card, solved board at 1280x720, 390x844 and 844x390; levels 1, 3, 4, 7 and 8 and the end
+screen at 1280x720; level 3 at 390x844; low quality; Reduce motion.
 
-Better Interface review, all six domains by their core principles, on title, play and end screens:
+Better Interface review, all six domains by their core principles:
 
 | Domain | Coverage | Finding |
 | --- | --- | --- |
-| Accessibility | keyboard path, touch targets (probe), reduced motion, state without color | none open |
-| Layout | 320, 390, 768, 844x390, 1000 and 1280 viewed | Medium, fixed: the bench's edge showed as a black band behind the phone end screen (`bench.ts:20`). Low, fixed: "Kept dark" landed after "Score" (`index.ts`, `clearReadouts`) |
-| Writing | all strings | Medium, fixed: the objective named the level but not its goal (`index.ts`, `readouts`) |
-| Typography | probe | kit-owned; none |
-| Colors | states viewed, probe contrast on the title | Medium, fixed: a blocked diode's red washed out on its pale arrow (`board.ts`, `STOPPED`) |
-| UI | states viewed | none open |
+| Accessibility | reduced motion, state without color, touch targets (probe), notices in the kit's status line | Medium, fixed: a shaking hand could lose the tile after a click; the pointer now rests mid-tile (`controls.ts`, `presses`) |
+| Layout | the three shapes, 320 and 960 wide | Medium, fixed: tools sat under the board's sides on upright phones, out of view (`tools.ts`, `stacked`). Low, fixed: a screw lay behind the score (`tools.ts`, `underReadouts`) |
+| Writing | all strings | Low, fixed: the briefing ran to six lines on a phone and said two things twice (`index.ts`) |
+| Typography | card in three shapes, probe | none open |
+| Colors | states viewed, card contrast computed, probe on the title | Medium, fixed: glow washed out the marks near a cluster of bulbs (`picture.ts`, `board.ts`) |
+| UI | states viewed | Medium, fixed: an old card could reappear on the end screen, because Chromium brought back an old canvas after a full clear; the card now wipes only what it covered (`overlay.ts`, `box`). Medium, fixed: bulbs lit while their tiles were still in the air (`board.ts`, `update`). Medium, fixed: smoke hung over the board on the first frame (`air.ts`) |
 
 Open, in protected files, so not changed:
 
-- `index.html` has no favicon, description, `og:title` or `og:image`, and its static title is
-  "Game" (the kit sets "Spark Circuit" at run time).
+- `index.html` has no favicon, description, `og:title` or `og:image`, and its static title is "Game" (the
+  kit sets "Spark Circuit" at run time).
 - The kit's title panel has both a border and a shadow, which the probe counts as a fault.
 
-Not checked: frame rate on a real graphics card (in software, stage 2 at high quality took about 19%
-longer a frame than stage 1 on level 1; the 8x8 board was not timed), a physical phone, any controller
-in this stage, screen readers, browser zoom, contrast of read-outs over the moving scene, whether
-people find each level harder than the last, and how the sound is heard.
+Not checked: 30 frames a second on a real graphics card. There was none here. In software at 640x360 a
+high-quality frame of level 1 took 1.7 times as long as in stage 2, and a low-quality one about as long
+as stage 2 at high; the kit also lowers the resolution when frames run slow. Also not checked: a physical
+phone or controller, screen readers, browser zoom, whether people find each level harder than the last, and
+how the sound is heard.

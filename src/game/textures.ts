@@ -93,47 +93,81 @@ export function grain(kit: Kit, seed: number, across: number, contrast: number):
   return finish(canvas, false);
 }
 
-/** The bench: six long planks of worn oak, running left to right. */
+/** The bench: six long planks of worn oak, running left to right, with open pores, knots and old scorch marks. */
 export function wood(kit: Kit): Surface {
   const size = 1024;
   const planks = 6;
-  const long = noise(size, 3, 48, 4, 7);
+  const long = noise(size, 3, 64, 4, 7);
   const slow = noise(size, 2, 9, 3, 19);
+  const worn = noise(size, 4, 4, 4, 29);
   const rand = makeRng(3);
-  const tones = Array.from({ length: planks }, () => 0.86 + rand() * 0.24);
+  const tones = Array.from({ length: planks }, () => 0.8 + rand() * 0.3);
+  const slip = Array.from({ length: planks }, () => Math.floor(rand() * size));
   const shade = (i: number): number => {
     const y = Math.floor(i / size);
-    const rings = Math.sin((slow[i] * 9 + (y / size) * 22) * Math.PI) * 0.5 + 0.5;
-    return (0.62 + long[i] * 0.5 + rings * 0.16) * tones[Math.min(planks - 1, Math.floor((y / size) * planks))];
+    const plank = Math.min(planks - 1, Math.floor((y / size) * planks));
+    // Each plank was cut from another part of the tree.
+    const j = y * size + ((i + slip[plank]) % size);
+    const rings = Math.pow(Math.sin((slow[j] * 11 + (y / size) * 26) * Math.PI) * 0.5 + 0.5, 1.6);
+    return (0.58 + long[j] * 0.42 + rings * 0.2) * tones[plank] * (0.88 + worn[i] * 0.24);
   };
   const canvas = kit.canvas2d(size, size);
   const bumps = kit.canvas2d(size, size);
   const ctx = fill(canvas, (i) => {
     const v = shade(i);
-    return [Math.min(255, 158 * v), Math.min(255, 104 * v), Math.min(255, 62 * v)];
+    return [Math.min(255, 134 * v), Math.min(255, 93 * v), Math.min(255, 60 * v)];
   });
   const high = fill(bumps, (i) => {
-    const v = 90 + shade(i) * 100;
+    const v = 110 + shade(i) * 80;
     return [v, v, v];
   });
-  for (let p = 0; p < planks; p += 1) {
-    const y = (p / planks) * size;
-    ctx.fillStyle = 'rgba(24, 12, 5, 0.85)';
-    ctx.fillRect(0, y - 2, size, 4);
-    high.fillStyle = '#000';
-    high.fillRect(0, y - 3, size, 6);
-    // Knots and old scorch marks from the soldering iron.
-    for (let k = 0; k < 2; k += 1) {
-      const x = rand() * size;
-      const ky = y + (0.25 + rand() * 0.5) * (size / planks);
-      const r = 6 + rand() * 12;
-      const spot = ctx.createRadialGradient(x, ky, 1, x, ky, r * 2);
-      spot.addColorStop(0, 'rgba(36, 17, 7, 0.75)');
-      spot.addColorStop(1, 'rgba(36, 17, 7, 0)');
-      ctx.fillStyle = spot;
-      ctx.fillRect(x - r * 2, ky - r * 2, r * 4, r * 4);
+  // Pores: short dark strokes along the grain, drawn over the seam too so the plank still tiles.
+  for (let p = 0; p < 5200; p += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const reach = 8 + rand() * 46;
+    const deep = 0.05 + rand() * 0.17;
+    for (const shift of x + reach > size ? [0, -size] : [0]) {
+      ctx.fillStyle = `rgba(34, 17, 7, ${deep.toFixed(3)})`;
+      ctx.fillRect(x + shift, y, reach, 1);
+      high.fillStyle = `rgba(0, 0, 0, ${(deep * 1.5).toFixed(3)})`;
+      high.fillRect(x + shift, y, reach, 1.4);
     }
   }
+  const spotAt = (x: number, y: number, r: number, colour: string, strength: number, squash: number): void => {
+    for (const shift of [-size, 0, size]) {
+      if (x + shift + r < 0 || x + shift - r > size) continue;
+      ctx.save();
+      ctx.translate(x + shift, y);
+      ctx.scale(1, squash);
+      const spot = ctx.createRadialGradient(0, 0, 1, 0, 0, r);
+      spot.addColorStop(0, `rgba(${colour}, ${strength})`);
+      spot.addColorStop(0.45, `rgba(${colour}, ${strength * 0.6})`);
+      spot.addColorStop(1, `rgba(${colour}, 0)`);
+      ctx.fillStyle = spot;
+      ctx.fillRect(-r, -r, r * 2, r * 2);
+      ctx.restore();
+    }
+  };
+  for (let p = 0; p < planks; p += 1) {
+    const y = (p / planks) * size;
+    const middle = y + size / planks / 2;
+    spotAt(rand() * size, middle + (rand() - 0.5) * 60, 14 + rand() * 14, '30, 14, 6', 0.7, 0.55);
+    spotAt(rand() * size, middle + (rand() - 0.5) * 80, 7 + rand() * 6, '14, 8, 5', 0.85, 1);
+    ctx.fillStyle = 'rgba(18, 9, 4, 0.9)';
+    ctx.fillRect(0, y - 2, size, 4);
+    // The arris of each plank catches the light.
+    ctx.fillStyle = 'rgba(226, 170, 112, 0.16)';
+    ctx.fillRect(0, y + 2, size, 2);
+    high.fillStyle = '#000';
+    high.fillRect(0, y - 3, size, 6);
+  }
+  // The ring a mug left.
+  ctx.strokeStyle = 'rgba(40, 20, 8, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(690, 610, 31, 0.3, 5.6);
+  ctx.stroke();
   return { map: finish(canvas, true), bump: finish(bumps, false) };
 }
 
@@ -181,7 +215,7 @@ export function tileFace(kit: Kit, bolted: boolean): Surface {
   const field = noise(size, 5, 5, 5, bolted ? 61 : 53);
   const canvas = kit.canvas2d(size, size);
   const bumps = kit.canvas2d(size, size);
-  const base: readonly [number, number, number] = bolted ? [44, 47, 54] : [78, 96, 108];
+  const base: readonly [number, number, number] = bolted ? [44, 47, 54] : [70, 98, 120];
   const ctx = fill(canvas, (i) => {
     const v = 0.8 + field[i] * 0.4;
     return [base[0] * v, base[1] * v, base[2] * v];
@@ -251,5 +285,218 @@ export function glow(kit: Kit): THREE.CanvasTexture {
   spot.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = spot;
   ctx.fillRect(0, 0, 128, 128);
+  return finish(canvas, true);
+}
+
+/** A soft dark patch, for where a thing meets the bench: round, or with the corners of a box. */
+export function contactPatch(kit: Kit, round: boolean): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = kit.canvas2d(size, size);
+  const ctx = context(canvas);
+  const image = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = Math.abs((x + 0.5) / size - 0.5) * 2;
+      const v = Math.abs((y + 0.5) / size - 0.5) * 2;
+      const edge = round ? Math.hypot(u, v) : Math.pow(Math.pow(u, 7) + Math.pow(v, 7), 1 / 7);
+      const a = Math.min(1, Math.max(0, (1 - edge) / (round ? 0.6 : 0.24)));
+      image.data[(y * size + x) * 4 + 3] = 255 * a * a * (3 - 2 * a);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return finish(canvas, true);
+}
+
+/** A thin bright ring that fades to both sides, for the wave a switch or a bulb sends out. */
+export function ripple(kit: Kit): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(256, 256);
+  const ctx = context(canvas);
+  const ring = ctx.createRadialGradient(128, 128, 84, 128, 128, 126);
+  ring.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  ring.addColorStop(0.6, 'rgba(255, 255, 255, 0.22)');
+  ring.addColorStop(0.9, 'rgba(255, 255, 255, 1)');
+  ring.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = ring;
+  ctx.fillRect(0, 0, 256, 256);
+  return finish(canvas, true);
+}
+
+/** Speckled cream glaze with a blue band. The top of the canvas is the rim. */
+export function glaze(kit: Kit): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(512, 256);
+  const field = noise(256, 6, 6, 4, 211);
+  const ctx = context(canvas);
+  ctx.fillStyle = '#d8ccb4';
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillStyle = '#2f6277';
+  ctx.fillRect(0, 86, 512, 58);
+  ctx.fillStyle = '#5b3a22';
+  ctx.fillRect(0, 26, 512, 7);
+  const rand = makeRng(17);
+  for (let i = 0; i < 500; i += 1) {
+    ctx.fillStyle = `rgba(74, 48, 28, ${(0.15 + rand() * 0.5).toFixed(2)})`;
+    ctx.fillRect(rand() * 512, rand() * 256, 1 + rand() * 2, 1 + rand() * 2);
+  }
+  for (let y = 0; y < 256; y += 4) {
+    for (let x = 0; x < 512; x += 4) {
+      ctx.fillStyle = `rgba(30, 20, 10, ${(field[y * 256 + (x % 256)] * 0.22).toFixed(3)})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  return finish(canvas, true);
+}
+
+/** Cocoa seen from above, with a curl of milk. */
+export function cocoa(kit: Kit): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(256, 256);
+  const field = noise(256, 4, 4, 4, 223);
+  const ctx = fill(canvas, (i) => {
+    const v = 0.8 + field[i] * 0.4;
+    return [70 * v, 37 * v, 20 * v];
+  });
+  ctx.lineCap = 'round';
+  for (let k = 0; k < 60; k += 1) {
+    const a = k * 0.17;
+    const r = 6 + k * 1.35;
+    ctx.fillStyle = `rgba(214, 170, 124, ${(0.42 - k * 0.006).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 8 - k * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return finish(canvas, true);
+}
+
+/** A page of the sketchbook: squared paper and a pencil plan of a circuit. */
+export function sketch(kit: Kit): Surface {
+  const wide = 512;
+  const tall = 640;
+  const canvas = kit.canvas2d(wide, tall);
+  const bumps = kit.canvas2d(wide, tall);
+  const ctx = context(canvas);
+  const high = context(bumps);
+  const rand = makeRng(83);
+  ctx.fillStyle = '#d8ceb4';
+  ctx.fillRect(0, 0, wide, tall);
+  high.fillStyle = '#888';
+  high.fillRect(0, 0, wide, tall);
+  for (let i = 0; i < 2600; i += 1) {
+    const v = rand();
+    ctx.fillStyle = v < 0.5 ? 'rgba(120, 96, 60, 0.07)' : 'rgba(255, 250, 235, 0.1)';
+    ctx.fillRect(rand() * wide, rand() * tall, 2 + rand() * 7, 1 + rand() * 2);
+    high.fillStyle = v < 0.5 ? 'rgba(0, 0, 0, 0.12)' : 'rgba(255, 255, 255, 0.12)';
+    high.fillRect(rand() * wide, rand() * tall, 2 + rand() * 6, 1 + rand() * 2);
+  }
+  ctx.strokeStyle = 'rgba(66, 112, 132, 0.32)';
+  ctx.lineWidth = 1;
+  for (let x = 32; x < wide; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, tall); ctx.stroke(); }
+  for (let y = 32; y < tall; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(wide, y); ctx.stroke(); }
+  // Drawn twice, a little apart, as a pencil goes over a line.
+  for (const off of [0, 1.6]) {
+    ctx.strokeStyle = off === 0 ? 'rgba(44, 40, 46, 0.8)' : 'rgba(44, 40, 46, 0.4)';
+    ctx.lineWidth = 3;
+    const wire = (points: ReadonlyArray<readonly [number, number]>): void => {
+      ctx.beginPath();
+      points.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x + off, y - off); else ctx.lineTo(x + off, y - off); });
+      ctx.stroke();
+    };
+    const bulb = (x: number, y: number): void => {
+      ctx.beginPath();
+      ctx.arc(x + off, y - off, 26, 0, Math.PI * 2);
+      ctx.stroke();
+      wire([[x - 18, y - 18], [x + 18, y + 18]]);
+      wire([[x - 18, y + 18], [x + 18, y - 18]]);
+    };
+    wire([[64, 300], [64, 128], [224, 128]]);
+    bulb(250, 128);
+    wire([[276, 128], [416, 128], [416, 254]]);
+    bulb(416, 280);
+    wire([[416, 306], [416, 480], [262, 480]]);
+    wire([[262, 456], [262, 504]]);
+    wire([[262, 480], [222, 454], [222, 506], [262, 480]]);
+    wire([[222, 480], [64, 480], [64, 340]]);
+    wire([[36, 300], [92, 300]]);
+    wire([[50, 320], [78, 320]]);
+    wire([[36, 340], [92, 340]]);
+    wire([[224, 280], [330, 280]]);
+    wire([[312, 268], [332, 280], [312, 292]]);
+  }
+  return { map: finish(canvas, true), bump: finish(bumps, false) };
+}
+
+/** The face of the meter: a scale from none to all, the last of it in gold. */
+export function dialFace(kit: Kit): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(512, 308);
+  const ctx = context(canvas);
+  ctx.fillStyle = '#e6dcc4';
+  ctx.fillRect(0, 0, 512, 308);
+  const field = noise(256, 5, 5, 4, 229);
+  for (let y = 0; y < 308; y += 4) {
+    for (let x = 0; x < 512; x += 4) {
+      ctx.fillStyle = `rgba(110, 78, 40, ${(field[(y % 256) * 256 + (x % 256)] * 0.24).toFixed(3)})`;
+      ctx.fillRect(x, y, 4, 4);
+    }
+  }
+  const x = 256;
+  const y = 274;
+  const sweep = 0.78;
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = '#d99a17';
+  ctx.beginPath();
+  ctx.arc(x, y, 196, -Math.PI / 2 + sweep * 0.62, -Math.PI / 2 + sweep);
+  ctx.stroke();
+  ctx.strokeStyle = '#2a2622';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(x, y, 184, -Math.PI / 2 - sweep, -Math.PI / 2 + sweep);
+  ctx.stroke();
+  for (let i = 0; i <= 20; i += 1) {
+    const a = -Math.PI / 2 - sweep + (i / 20) * sweep * 2;
+    const long = i % 5 === 0;
+    ctx.lineWidth = long ? 6 : 3;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * 184, y + Math.sin(a) * 184);
+    ctx.lineTo(x + Math.cos(a) * (long ? 222 : 206), y + Math.sin(a) * (long ? 222 : 206));
+    ctx.stroke();
+  }
+  // A small bolt for a maker's mark.
+  ctx.fillStyle = '#2a2622';
+  ctx.beginPath();
+  for (const [dx, dy] of [[8, -34], [-16, 6], [-2, 6], [-8, 36], [16, -6], [2, -6]]) ctx.lineTo(x + dx, 186 + dy);
+  ctx.closePath();
+  ctx.fill();
+  return finish(canvas, true);
+}
+
+/** Wings for the moth: dusty bands round a pale eye, on nothing. */
+export function wing(kit: Kit): THREE.CanvasTexture {
+  const canvas = kit.canvas2d(128, 128);
+  const ctx = context(canvas);
+  ctx.beginPath();
+  ctx.moveTo(4, 66);
+  ctx.quadraticCurveTo(44, -6, 122, 12);
+  ctx.quadraticCurveTo(128, 62, 82, 76);
+  ctx.quadraticCurveTo(98, 118, 58, 124);
+  ctx.quadraticCurveTo(20, 116, 4, 66);
+  ctx.closePath();
+  ctx.fillStyle = '#b9a07c';
+  ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.lineWidth = 7;
+  ['#7c6244', '#d9c6a2', '#8a6d4c', '#cdb78f'].forEach((colour, i) => {
+    ctx.strokeStyle = colour;
+    ctx.beginPath();
+    ctx.arc(4, 66, 34 + i * 23, -1.4, 1.4);
+    ctx.stroke();
+  });
+  ctx.restore();
+  ctx.fillStyle = '#3a2a1c';
+  ctx.beginPath();
+  ctx.arc(86, 42, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#efe2c2';
+  ctx.beginPath();
+  ctx.arc(86, 42, 4, 0, Math.PI * 2);
+  ctx.fill();
   return finish(canvas, true);
 }

@@ -109,6 +109,8 @@ export class Cursor {
       if (looking) this.pending = false;
       else if (!down) { this.pending = false; turn = true; }
     }
+    // The pointer comes to rest in the middle of the tile it turned, so a hand that shakes does not lose it.
+    if (turn) { this.leanX = 0; this.leanY = 0; }
     return { turn, undo: input.pressed('secondary'), restart: input.pressed('use') };
   }
 

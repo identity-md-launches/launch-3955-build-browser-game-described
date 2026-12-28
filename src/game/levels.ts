@@ -18,6 +18,14 @@ export interface Level {
 
 const level = (name: string, hint: string, par: number, feed: Feed, rows: readonly string[], fixings: readonly string[] = []): Level => ({ name, hint, par, layout: readLayout(rows, feed, fixings) });
 
+/** The board behind the title: a small one that is already lit. */
+export const SHOWCASE: Layout = readLayout([
+  'F-dW',
+  'lLNJ',
+  'Ld-W',
+  '7N|F',
+], { x: 0, y: 1, side: 3 });
+
 export const LEVELS: readonly Level[] = [
   // Two ways to the first bulb. The short one, along the near edge, comes at it from below and has nowhere to go after it.
   // Moves (9): a1 b1 c1x2 a2 a3 c3 c4x2

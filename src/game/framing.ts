@@ -14,6 +14,15 @@ export class Framing {
   private shiftX = 0;
   private shiftY = 0;
   private snap = true;
+  private lean = 0;
+
+  /** How far the camera stands from the middle of the bench. */
+  get away(): number { return this.distance; }
+
+  /** Lean in a little and settle back: a board is lit. */
+  nudge(): void {
+    this.lean = 1;
+  }
 
   /** What has to stay in view. */
   hold(points: THREE.Vector3[], snap: boolean): void {
@@ -67,7 +76,9 @@ export class Framing {
     this.distance += (far - this.distance) * ease;
     this.shiftX += (wantX - this.shiftX) * ease;
     this.shiftY += (wantY - this.shiftY) * ease;
-    this.camera.position.set(0, this.distance * sin, this.distance * cos);
+    this.lean = Math.max(0, this.lean - dt * 0.7);
+    const back = this.distance * (1 - Math.sin(this.lean * Math.PI) * 0.035);
+    this.camera.position.set(0, back * sin, back * cos);
     this.camera.lookAt(0, 0, 0);
     // The board is centred by sliding the picture, so the angle on the bench never changes.
     this.camera.setViewOffset(width, height, this.shiftX, this.shiftY, width, height);

@@ -9,8 +9,10 @@ import type { Sparks } from './sparks';
 /** Seconds the spark takes to cross one tile. */
 const CROSSING = 0.055;
 const TURN_SPEED = 16;
-const PULSES = 5;
+const PULSES = 7;
 const PULSE_SPEED = 6.5;
+/** Sparks off a caged bulb, and at the wrong end of a diode. */
+const SCALD: readonly [number, number, number] = [3, 0.5, 0.2];
 /** A diode's arrow as painted, and while the spark is held at its wrong end. */
 const ARROW = new THREE.Color(0xf1e8d2);
 const STOPPED = new THREE.Color(0xd8281a);
@@ -41,6 +43,10 @@ interface Tile {
   shake: number;
   swell: number;
   drop: number;
+  /** Seconds until the tile hops in the wave that runs over a solved board, or -1, and how far into its hop it is. */
+  hopIn: number;
+  hop: number;
+  landed: boolean;
 }
 
 interface Pulse {
@@ -56,12 +62,16 @@ interface Pulse {
 export interface Glow { readonly x: number; readonly z: number; readonly glow: number; readonly red: boolean }
 
 export interface BoardEvents {
-  /** The spark reached a bulb: how many now burn. */
-  lit(burning: number): void;
+  /** The spark reached a bulb, here: how many now burn. */
+  lit(burning: number, x: number, z: number): void;
   /** The spark reached a bulb that has to stay dark. */
-  spoiled(): void;
+  spoiled(x: number, z: number): void;
   /** The spark ran into the wrong end of a diode. */
-  blocked(): void;
+  blocked(x: number, z: number): void;
+  /** A tile dropped into its place as the board was laid. */
+  landed(x: number): void;
+  /** A loose end of live wire spat. */
+  spat(x: number): void;
 }
 
 export class BoardView {
@@ -104,6 +114,13 @@ export class BoardView {
       across.position.set(side * (width / 2 + 0.14), 0.17, 0);
       this.add(long);
       this.add(across);
+    }
+
+    for (let corner = 0; corner < 4; corner += 1) {
+      const brace = solid(parts.strap, parts.brass);
+      brace.position.set((corner === 0 || corner === 3 ? -1 : 1) * (width / 2 + 0.14), 0, (corner < 2 ? -1 : 1) * (height / 2 + 0.14));
+      brace.rotation.y = -corner * Math.PI / 2;
+      this.group.add(brace);
     }
 
     const marks = new Map<Mark, THREE.MeshStandardMaterial>();
@@ -158,11 +175,11 @@ export class BoardView {
       group.position.set(x, 0, z);
       group.rotation.y = -turns[cell] * Math.PI / 2;
       this.group.add(group);
-      return { kind: piece.kind, x, z, group, wire, glass, halo, arrow, links: piece.links, blocked: false, contact: 0, jolt: 0, angle: turns[cell], wanted: turns[cell], live: false, wait: 0, glow: 0, shake: 0, swell: 0, drop: 0.25 + (x + z + (width + height) / 2) * 0.045 };
+      return { kind: piece.kind, x, z, group, wire, glass, halo, arrow, links: piece.links, blocked: false, contact: 0, jolt: 0, angle: turns[cell], wanted: turns[cell], live: false, wait: 0, glow: 0, shake: 0, swell: 0, drop: 0.25 + (x + z + (width + height) / 2) * 0.045, hopIn: -1, hop: 0, landed: false };
     });
 
     const bead = this.keep(new THREE.SphereGeometry(0.085, 12, 8));
-    const white = this.keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4, 2.2) }));
+    const white = this.keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4, 2.2), fog: false }));
     for (let i = 0; i < PULSES; i += 1) {
       const mesh = new THREE.Mesh(bead, white);
       mesh.visible = false;
@@ -201,12 +218,13 @@ export class BoardView {
     this.flow = flow;
     // The spark is already standing in whatever stays lit, so only the newly reached tiles wait for it.
     let first = Infinity;
-    let stopped = false;
+    let stopped: Tile | null = null;
     this.tiles.forEach((tile, cell) => {
       if (tile && flow.depth[cell] >= 0 && !tile.live) first = Math.min(first, flow.depth[cell]);
     });
-    this.tiles.forEach((tile, cell) => {
-      if (!tile) return;
+    for (let cell = 0; cell < this.tiles.length; cell += 1) {
+      const tile = this.tiles[cell];
+      if (!tile) continue;
       let quarter = (((turns[cell] - tile.wanted) % 4) + 4) % 4;
       if (quarter === 3) quarter = -1;
       tile.wanted += quarter;
@@ -215,10 +233,10 @@ export class BoardView {
       if (live && !tile.live) tile.wait = 0.13 + (flow.depth[cell] - first) * CROSSING;
       tile.live = live;
       const blocked = flow.blocked.includes(cell);
-      if (blocked && !tile.blocked) { tile.jolt = 1; stopped = true; }
+      if (blocked && !tile.blocked) { tile.jolt = 1; stopped = tile; }
       tile.blocked = blocked;
-    });
-    if (stopped) this.events.blocked();
+    }
+    if (stopped) this.events.blocked(stopped.x, stopped.z);
     for (const pulse of this.pulses) {
       pulse.path = [];
       pulse.rest = 0.45 + Math.random() * 0.9;
@@ -241,6 +259,18 @@ export class BoardView {
   /** The player is on this tile: the marks of its switches glow. */
   point(cell: number): void {
     this.pointed = this.tiles[cell]?.links ?? 0;
+  }
+
+  /** The tiles these switches turn, for the arcs that jump out to them. */
+  linked(links: number): Array<{ readonly x: number; readonly z: number }> {
+    const out: Array<{ readonly x: number; readonly z: number }> = [];
+    for (const tile of this.tiles) if (tile && tile.kind !== 'switch' && (tile.links & links) !== 0) out.push({ x: tile.x, z: tile.z });
+    return out;
+  }
+
+  /** The board is solved: the live tiles hop in turn, the way the spark went. */
+  rejoice(): void {
+    this.tiles.forEach((tile, cell) => { if (tile && this.flow.depth[cell] >= 0) tile.hopIn = this.flow.depth[cell] * 0.05; });
   }
 
   /** Lift the tiles away, before the next level. */
@@ -272,6 +302,11 @@ export class BoardView {
       tile.contact = Math.max(0, tile.contact - dt * 4.5);
       tile.jolt = Math.max(0, tile.jolt - dt * 1.6);
       if (tile.arrow) {
+        // The spark keeps trying the wrong end, which is the one the arrow points to.
+        if (tile.blocked && !calm && Math.random() < dt * 2.2) {
+          const turned = tile.angle * Math.PI / 2;
+          this.sparks.burst(tile.x + Math.sin(turned) * 0.42, WIRE_Y + 0.05, tile.z - Math.cos(turned) * 0.42, 4, 1.5, 0.35, 0.09, SCALD);
+        }
         tile.arrow.color.lerpColors(ARROW, STOPPED, tile.blocked ? 1 : 0);
         tile.arrow.emissiveIntensity = tile.blocked ? 0.35 + tile.jolt * (calm ? 0.5 : 1.2 + Math.sin(time * 40) * 0.5) : 0;
       }
@@ -279,32 +314,41 @@ export class BoardView {
 
       // In at the start of a level, a tile at a time from the near left; out again at the end.
       const arrive = calm ? 1 : Math.min(1, Math.max(0, (this.age - tile.drop) / 0.35));
-      const settle = 1 - Math.pow(1 - arrive, 3);
+      // It falls faster and faster, lands, and gives once.
+      const settle = arrive < 0.72 ? Math.pow(arrive / 0.72, 2) : 1 - Math.sin((arrive - 0.72) / 0.28 * Math.PI) * 0.05;
+      if (!tile.landed && arrive >= 0.72) { tile.landed = true; this.events.landed(tile.x); }
+      if (tile.hopIn >= 0) {
+        tile.hopIn -= dt;
+        if (tile.hopIn < 0) tile.hop = 1;
+      }
+      tile.hop = Math.max(0, tile.hop - dt * 3.2);
       const gone = this.leaving > 0 ? Math.min(1, Math.max(0, (this.leaving - tile.drop * 0.6 + 0.12) / 0.22)) : 0;
-      tile.group.position.y = (calm ? 0 : (1 - settle) * 1.6) + turning * 0.13 + (calm ? 0 : gone * 0.8);
+      tile.group.position.y = (calm ? 0 : (1 - settle) * 1.6) + turning * 0.13 + (calm ? 0 : Math.sin(tile.hop * Math.PI) * 0.22) + (calm ? 0 : gone * 0.8);
       tile.group.scale.setScalar(Math.max(0.001, (0.6 + settle * 0.4) * (arrive > 0 ? 1 : 0) * (1 - gone) * (1 - turning * 0.06)));
 
-      if (tile.live && tile.wait > 0) {
+      // The spark waits until the whole board is down.
+      if (tile.live && tile.wait > 0 && this.laid) {
         tile.wait -= dt;
         if (tile.wait <= 0 && tile.halo) {
           tile.swell = 1;
           if (tile.kind === 'dark') {
             tile.shake = 1;
-            this.events.spoiled();
+            this.sparks.burst(tile.x, TILE_TOP + 0.5, tile.z, calm ? 4 : 16, 2.4, 0.5, 0.11, SCALD);
+            this.events.spoiled(tile.x, tile.z);
           } else {
             this.sparks.burst(tile.x, TILE_TOP + 0.4, tile.z, calm ? 6 : 22, 3.2, 0.6, 0.13);
-            this.events.lit(this.tiles.filter((other) => other && isBulb(other.kind) && other.live && other.wait <= 0).length);
+            this.events.lit(this.tiles.filter((other) => other && isBulb(other.kind) && other.live && other.wait <= 0).length, tile.x, tile.z);
           }
         }
       }
       const on = tile.live && tile.wait <= 0 ? 1 : 0;
       tile.glow += (on - tile.glow) * (1 - Math.exp(-dt * (on ? 18 : 11)));
       const flicker = 1 + Math.sin(time * 21 + tile.x * 3 + tile.z * 5) * (calm ? 0 : 0.06);
-      tile.wire.emissiveIntensity = tile.glow * 1.5 * flicker + tile.contact * (1 - tile.glow) * 0.5;
+      tile.wire.emissiveIntensity = tile.glow * (1.25 + tile.hop * 1.2) * flicker + tile.contact * (1 - tile.glow) * 0.5;
       if (tile.glass && tile.halo) {
         tile.glass.emissiveIntensity = tile.glow * (1.7 + tile.swell * 1.6);
         tile.glass.opacity = (tile.kind === 'dark' ? 0.72 : 0.42) + tile.glow * (tile.kind === 'dark' ? 0.2 : 0.5);
-        tile.halo.opacity = tile.glow * (0.28 + tile.swell * 0.35);
+        tile.halo.opacity = tile.glow * (0.22 + tile.swell * 0.35);
       }
     }
     this.run(dt, calm);
@@ -323,7 +367,10 @@ export class BoardView {
       if (pulse.at >= pulse.path.length) {
         // A loose end spits where the wire stops.
         const { x, y, z } = pulse.mesh.position;
-        if (pulse.last !== -1 && !calm) this.sparks.burst(x, y + 0.03, z, 3, 1.7, 0.4, 0.09);
+        if (pulse.last !== -1 && !calm) {
+          this.sparks.burst(x, y + 0.03, z, 4, 1.7, 0.4, 0.09);
+          this.events.spat(x);
+        }
         pulse.path = [];
         pulse.rest = 0.3 + Math.random() * 0.8;
         continue;
